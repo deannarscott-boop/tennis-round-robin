@@ -1,0 +1,2 @@
+{"name":"Tennis Round Robin","short_name":"Round Robin","description":"Match-ups, scores and standings for club tournaments. Works offline.","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#1b4b9b","theme_color":"#1b4b9b",
+"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

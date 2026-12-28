@@ -24,7 +24,7 @@ function check(d) {
   const str = x => typeof x === 'string', list = Array.isArray;
   const okMatch = m => m && str(m.id) && list(m.a) && list(m.b) && list(m.rows) && m.rows.every(r => r && typeof r === 'object') && ['open', 'done', 'excluded'].includes(m.status);
   if (!d.roster.every(p => p && str(p.id) && str(p.name))) throw new Error('The player list in this backup is damaged');
-  if (!d.events.every(t => t && str(t.id) && str(t.name) && SCORES[t.score] && list(t.players) && t.players.every(p => p && str(p.id) && str(p.name)) && list(t.teams) && list(t.pairs) && t.pairs.every(p => p && str(p.a) && str(p.b)) && list(t.rounds) && t.rounds.every(r => r && list(r.matches) && r.matches.every(okMatch))))
+  if (!d.events.every(t => t && str(t.id) && str(t.name) && SCORES[t.score] && list(t.players) && t.players.every(p => p && str(p.id) && str(p.name)) && list(t.teams) && list(t.pairs) && t.pairs.every(p => p && str(p.a) && str(p.b)) && (!t.setup || (list(t.setup.sel) && list(t.setup.teams) && t.setup.teams.length > 1 && t.setup.teamOf && typeof t.setup.teamOf === 'object')) && list(t.rounds) && t.rounds.every(r => r && list(r.matches) && r.matches.every(okMatch))))
     throw new Error('A tournament in this backup is damaged');
   return d;
 }
@@ -65,39 +65,90 @@ const curRound = t => { const i = t.rounds.findIndex(r => r.matches.some(m => m.
 const lastScored = t => t.rounds.reduce((x, r, i) => (r.matches.some(m => m.status !== 'open') ? i : x), -1);
 
 /* ---------- where we are ---------- */
+/* set-up in progress: a new tournament (kept if the app closes) or a saved one being edited */
+let edit = null;
+const D = () => (edit ? edit.d : db.draft);
+const APP = { list: 'Tournaments', roster: 'Players', settings: 'Settings' };
+const appNav = cur => `<nav class="tabs" aria-label="Main">${Object.entries(APP).map(([k, v]) => `<button data-act="${k}"${cur === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav>`;
 let view = 'home', evId = null, tab = 'matches', roundAt = 0, installer = null, offline = false;
 const ev = () => db.events.find(t => t.id === evId);
 const framed = (() => { try { return window.top !== window; } catch { return true; } })();
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function go(v, id) { view = v; if (id) { evId = id; tab = 'matches'; roundAt = curRound(ev()); } render(); scrollTo(0, 0); }
 
-const top = (title, sub, back) => `<header class="bar"><div class="wrap">${back ? `<button class="back" data-act="home" aria-label="Back to tournaments"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 6 10l7 7"/></svg></button>` : ''}<div class="grow"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div></header>`;
+const top = (title, sub, back) => `<header class="bar"><div class="wrap">${back ? `<button class="back" data-act="${back}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 6 10l7 7"/></svg></button>` : ''}<div class="grow"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div></header>`;
 const opt = (name, val, cur, label, small, off) => `<label class="opt"${off ? ' style="opacity:.45"' : ''}><input type="radio" name="${name}" id="${name}-${val}" value="${val}"${cur === val ? ' checked' : ''}${off ? ' disabled' : ''}>${label}${small ? `<small>${small}</small>` : ''}</label>`;
 const stepper = (id, label, v) => `<div class="step" role="group" aria-label="${label}"><button type="button" id="${id}-less" data-act="step" data-k="${id}" data-d="-1" aria-label="Fewer ${label}">−</button><output class="num">${v}</output><button type="button" id="${id}-more" data-act="step" data-k="${id}" data-d="1" aria-label="More ${label}">+</button></div>`;
 
 /* ---------- home ---------- */
-function home() {
+const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><h1>Tennis round robin</h1><button class="go" data-act="new">Create new tournament</button></div>${appNav()}`;
+
+/* ---------- tournaments on this device ---------- */
+function progress(t) {
+  if (!t.rounds.length) return `Not started, ${many(t.players.length, 'player')}`;
+  if (t.done) { const w = table(t).filter(r => r.rank === 1 && r.played); return w.length ? 'Won by ' + w.map(r => r.name).join(', ') : 'Finished'; }
+  const m = allMatches(t); return `${m.filter(x => x.status !== 'open').length} of ${m.length} matches scored`;
+}
+function listView() {
   const evs = [...db.events].sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.updated || 0) - (a.updated || 0));
+  const group = (title, l) => (l.length ? `<section><h2>${title}</h2><ul class="list">${l.map(t => `<li><button class="t" data-act="open" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${kind(t)}</span><span class="small st">${esc(progress(t))}</span></button></li>`).join('')}</ul></section>` : '');
+  return top('Tournaments', '', 'home') + appNav('list') + `<main class="wrap">${evs.length ? group('Current', evs.filter(t => !t.done)) + group('Finished', evs.filter(t => t.done))
+    : '<section><h2>No tournaments yet</h2><p class="soft">Tournaments you create on this device are listed here. Open a sample to see how scoring works.</p><div class="row"><button class="go" data-act="new">Create new tournament</button><button data-act="sample">Open a sample</button></div></section>'}</main>`;
+}
+
+/* ---------- settings ---------- */
+function settings() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const how = framed ? 'You are trying a preview. It needs a connection. The installed version works without cell service or Wi-Fi.'
+    : installed ? 'Installed on this device.'
     : ios ? 'In Safari, tap Share, then “Add to Home Screen”. After that it opens like any other app, with no signal needed.'
     : /android/i.test(navigator.userAgent) ? 'Open the browser menu and choose “Install app” or “Add to Home screen”.'
     : 'In Chrome or Edge, use the install icon in the address bar. In Safari on a Mac, choose File, then “Add to Dock”.';
-  return top('Tennis round robin', 'Match-ups, scores and standings') + `<main class="wrap">
-  <button class="go wide" data-act="new">${db.draft ? 'Continue new tournament' : 'New tournament'}</button>
-  <section><h2>Tournaments</h2>${evs.length ? `<ul class="list">${evs.map(t => { const m = allMatches(t), d = m.filter(x => x.status !== 'open').length; const w = t.done ? table(t).filter(r => r.rank === 1 && r.played) : [];
-    return `<li><button class="t" data-act="open" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${kind(t)}. ${t.done ? (w.length ? 'Won by ' + esc(w.map(r => r.name).join(', ')) : 'Finished') : `${d} of ${m.length} matches scored`}</span></button></li>`; }).join('')}</ul>`
-    : `<p class="soft">Nothing here yet. Start a tournament, or open a sample to see how scoring works.</p><button data-act="sample">Open a sample</button>`}</section>
-  <section><h2>Your players</h2><p class="soft">${db.roster.length ? many(db.roster.length, 'player') + ' saved. Pick from them when you set up a tournament.' : 'Save your regulars once and pick them for each tournament.'}</p><div class="row"><button data-act="roster">Manage players</button></div></section>
+  return top('Settings', '', 'home') + appNav('settings') + `<main class="wrap">
   <section><h2>Backup</h2><p class="soft">Everything is stored only on this device. Save a backup to keep a copy or move to another device.</p><div class="row"><button data-act="backup">Back up</button><button data-act="restore">Restore</button></div></section>
-  ${installed ? '' : `<section class="note"><h3>${framed ? 'Preview' : 'Install on this device'}</h3><p>${how}</p>${offline && !framed ? '<p><b>Saved for offline use.</b></p>' : ''}${installer ? '<button class="go" data-act="install">Install</button>' : ''}</section>`}
-  </main>`;
+  <section><h2>${framed ? 'Preview' : 'Offline use'}</h2><p class="soft">${how}</p>${offline ? '<p><b>Saved for offline use.</b></p>' : ''}${installer ? '<button class="go" data-act="install">Install</button>' : ''}</section></main>`;
 }
 
-/* ---------- roster ---------- */
-const roster = () => top('Your players', 'Saved on this device', 1) + `<main class="wrap">
-  <form data-form="roster" class="row no"><input id="roster-name" aria-label="Player name" placeholder="Player name" autocomplete="off" maxlength="40"><button class="go">Add</button></form>
-  ${db.roster.length ? `<ul class="list">${sorted(db.roster).map(p => `<li><span class="nm">${esc(p.name)}</span><button class="plain" data-act="rename" data-id="${esc(p.id)}" aria-label="Rename ${esc(p.name)}">Rename</button><button class="plain bad" data-act="unroster" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join('')}</ul>` : '<p class="soft">No players yet. Add names ahead of time, or on the day.</p>'}</main>`;
+/* ---------- players ---------- */
+let find = '', ticked = new Set();
+function rosterRows() {
+  const l = sorted(db.roster).filter(p => p.name.toLowerCase().includes(find.toLowerCase()));
+  return l.length ? `<ul class="list">${l.map(p => `<li><label class="tick"><input type="checkbox" id="tk-${esc(p.id)}" data-tick="${esc(p.id)}"${ticked.has(p.id) ? ' checked' : ''}><span>${esc(p.name)}</span></label><button class="plain" data-act="rename" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">Edit</button></li>`).join('')}</ul>`
+    : `<p class="soft">${db.roster.length ? 'No match. Tap Add to save this as a new player.' : 'No players yet. Anyone you add to a tournament is saved here too.'}</p>`;
+}
+const roster = () => top('Players', '', 'home') + appNav('roster') + `<main class="wrap">
+  <form data-form="roster" class="row no"><input id="roster-name" aria-label="Find or add a player" placeholder="Find or add a player" autocomplete="off" maxlength="40" value="${esc(find)}"><button class="go">Add</button></form>
+  ${db.roster.length ? '<p class="soft small">Tick players to add them to a tournament.</p>' : ''}<section id="roster-rows">${rosterRows()}</section>
+  ${ticked.size ? `<div class="savebar over"><button class="go wide" data-act="add-ticked">Add ${many(ticked.size, 'player')} to a tournament</button></div>` : ''}</main>`;
+
+/* ---------- type-ahead for adding players ---------- */
+const combo = { draft: { q: '', i: 0 }, late: { q: '', i: 0 } };
+const taken = w => (w === 'draft' ? draftEvent(D()) : ev()).players;
+function choices(w) {
+  const q = combo[w].q.trim().toLowerCase(), inn = taken(w);
+  const score = n => (n === q ? 0 : n.startsWith(q) ? 1 : n.split(' ').some(x => x.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9);
+  const l = sorted(db.roster).filter(p => !inn.some(x => x.id === p.id || like(x.name, p.name))).map(p => ({ id: p.id, name: p.name, s: score(p.name.toLowerCase()) })).filter(p => p.s < 9).sort((a, b) => a.s - b.s);
+  if (q && ![...inn, ...db.roster].some(p => like(p.name, tidy(q)))) l.push({ fresh: tidy(combo[w].q) });
+  return l;
+}
+const comboBox = (w, label) => `<form data-form="${w}" class="row no combo"><div class="grow"><input id="add-${w}" data-combo="${w}" role="combobox" aria-expanded="false" aria-controls="opts-${w}" aria-autocomplete="list" aria-label="${label}" placeholder="${label}" value="${esc(combo[w].q)}" autocomplete="off" autocapitalize="words" maxlength="40"><ul id="opts-${w}" role="listbox" aria-label="Matching players" hidden></ul></div><button${w === 'late' ? ' class="go"' : ''}>Add</button></form>`;
+function openCombo(w, on = true) {
+  const ul = $('opts-' + w), inp = $('add-' + w); if (!ul) return;
+  const c = combo[w], l = on ? choices(w) : []; c.i = Math.max(0, Math.min(c.i, l.length - 1));
+  const dup = on && !l.length && c.q.trim() && taken(w).some(p => like(p.name, tidy(c.q)));
+  ul.innerHTML = l.map((o, i) => `<li role="option" id="op-${w}-${i}" aria-selected="${i === c.i}" data-act="choose" data-w="${w}" data-i="${i}">${o.fresh ? `Add “${esc(o.fresh)}” as a new player` : esc(o.name)}</li>`).join('') + (dup ? '<li class="soft">Already in this tournament</li>' : '');
+  ul.hidden = !ul.innerHTML; inp.setAttribute('aria-expanded', !ul.hidden);
+  l.length ? inp.setAttribute('aria-activedescendant', `op-${w}-${c.i}`) : inp.removeAttribute('aria-activedescendant');
+  $(`op-${w}-${c.i}`)?.scrollIntoView({ block: 'nearest' });
+}
+function choose(w, i) {
+  const o = choices(w)[i], c = combo[w];
+  if (!o) { if (c.q.trim()) toast(`${tidy(c.q)} is already in. Add an initial if this is someone else.`); return $('add-' + w).focus(); }
+  const p = o.id ? db.roster.find(x => x.id === o.id) : addRoster(o.fresh);
+  c.q = ''; c.i = 0;
+  if (w === 'late') return join(ev(), p);
+  D().sel.push(p.id); D().rounds = 0; save(); render(); $('add-draft').focus();
+}
 const sorted = l => [...l].sort((a, b) => a.name.localeCompare(b.name));
 function addRoster(name) {
   const old = db.roster.find(p => like(p.name, name)); if (old) return old;
@@ -107,7 +158,7 @@ function addRoster(name) {
 /* ---------- set-up ---------- */
 const blank = () => ({ name: '', date: today(), format: 'singles', partners: 'rotating', rank: 'individual', score: 'games', courts: 2, sel: [], teams: [{ id: 'A', name: 'Team A' }, { id: 'B', name: 'Team B' }], teamOf: {}, rounds: 0 });
 function draftEvent(d) {
-  const players = d.sel.map(id => db.roster.find(p => p.id === id)).filter(Boolean).map((p, i) => ({ id: p.id, name: p.name, team: d.teams.some(t => t.id === d.teamOf[p.id]) ? d.teamOf[p.id] : d.teams[i % d.teams.length].id }));
+  const players = d.sel.map(id => db.roster.find(p => p.id === id) || d.known?.find(p => p.id === id)).filter(Boolean).map((p, i) => ({ id: p.id, name: p.name, team: d.teams.some(t => t.id === d.teamOf[p.id]) ? d.teamOf[p.id] : d.teams[i % d.teams.length].id }));
   const pairs = [];
   if (d.format === 'doubles' && d.partners === 'fixed') for (let i = 0; i + 1 < players.length; i += 2) pairs.push({ id: 'pair-' + players[i].id, a: players[i].id, b: players[i + 1].id });
   return { id: uid(), name: d.name, date: d.date, format: d.format, partners: d.partners, rank: d.rank, score: d.score, courts: d.courts, players, pairs, teams: d.format === 'singles' && d.rank === 'team' ? d.teams.map(x => ({ ...x })) : [], rounds: [] };
@@ -119,34 +170,51 @@ function enough(t) {
   if (isTeams(t) && new Set(units(t).map(u => person(t, u).team)).size < 2) return 'Put players in at least 2 teams.';
   return '';
 }
+/* Put saved set-up options onto a tournament that hasn't started. */
+function applySetup(t, d) {
+  const n = draftEvent(d); d.known = n.players.map(({ id, name }) => ({ id, name }));
+  n.teams.forEach((x, i) => (x.name = tidy(x.name) || 'Team ' + (i + 1)));
+  return Object.assign(t, n, { id: t.id || n.id, name: tidy(d.name) || (d.format === 'singles' ? 'Singles round robin' : 'Doubles round robin'), setup: d });
+}
 function newEvent() {
-  const d = db.draft, t = draftEvent(d), full = fullOf(t), n = planned(d, t), need = enough(t);
-  return top('New tournament', '', 1) + `<main class="wrap">
-  <section class="opts"><label>Name<input id="d-name" data-d="name" value="${esc(d.name)}" placeholder="Saturday round robin" maxlength="60" autocomplete="off"></label><label>Date<input id="d-date" data-d="date" type="date" value="${esc(d.date)}"></label></section>
+  const d = D(), t = draftEvent(d), full = fullOf(t), n = planned(d, t);
+  const about = d.format === 'singles' ? (d.rank === 'team' ? 'Each player’s score counts for their team.' : 'Each player is ranked on their own.') : d.partners === 'fixed' ? 'Partners stay together, and each pair is ranked.' : 'Partners change each round, and each player is ranked.';
+  return top(edit ? 'Edit tournament' : 'New tournament', '', 'leave') + `<main class="wrap form">
+  <section class="opts"><label>Tournament name<input id="d-name" data-d="name" value="${esc(d.name)}" placeholder="Saturday round robin" maxlength="60" autocomplete="off"></label><label>Date<input id="d-date" data-d="date" type="date" value="${esc(d.date)}"></label></section>
+  <section><h2>Players <span class="soft">${t.players.length || ''}</span></h2>${comboBox('draft', 'Type a player’s name')}
+  ${t.players.length ? `<div class="chips">${t.players.map(p => `<button class="chip" data-act="unpick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${esc(p.name)}<svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>`).join('')}</div>` : '<p class="soft small">You can also add players later.</p>'}</section>
   <fieldset><legend><h2>Format</h2></legend><div class="opts two">${opt('format', 'singles', d.format, 'Singles')}${opt('format', 'doubles', d.format, 'Doubles')}</div>
-  ${d.format === 'singles' ? `<div class="opts two">${opt('rank', 'individual', d.rank, 'Individuals', 'Each player is ranked')}${opt('rank', 'team', d.rank, 'Teams', 'Players score for a team')}</div>`
-    : `<div class="opts two">${opt('partners', 'rotating', d.partners, 'Rotating partners', 'Each player is ranked')}${opt('partners', 'fixed', d.partners, 'Fixed partners', 'Each pair is ranked')}</div>`}</fieldset>
-  <fieldset><legend><h2>How the winner is decided</h2></legend><div class="opts">${Object.entries(SCORES).map(([k, s]) => opt('score', k, d.score, s[0], s[1])).join('')}</div></fieldset>
-  <section><h2>Players <span class="soft">${t.players.length || ''}</span></h2>
-  <form data-form="draft-player" class="row no"><input id="draft-player" aria-label="New player name" placeholder="Add a new name" autocomplete="off" maxlength="40"><button>Add</button></form>
-  ${db.roster.length ? `<p class="soft small">Tap everyone who is playing.</p><div class="chips">${sorted(db.roster).map(p => `<button id="chip-${esc(p.id)}" data-act="pick" data-id="${esc(p.id)}" aria-pressed="${d.sel.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div><div class="row"><button class="plain" data-act="pick-all">Select all</button><button class="plain" data-act="pick-none">Clear</button></div>` : ''}</section>
-  ${isPairs(t) && t.players.length ? `<section><div class="row"><h2 class="grow">Pairs</h2><button data-act="shuffle">Shuffle</button></div><ul class="list">${t.pairs.map((p, i) => `<li><span class="num" style="font-size:24px;width:24px">${i + 1}</span>${[0, 1].map(k => `<select id="slot-${2 * i + k}" data-slot="${2 * i + k}" aria-label="Pair ${i + 1}, player ${k + 1}">${t.players.map(q => `<option value="${esc(q.id)}"${q.id === (k ? p.b : p.a) ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`).join('')}</li>`).join('')}</ul>${lonely(t).length ? `<p class="note warn">${esc(lonely(t)[0].name)} needs a partner. You can start without one and pair them up later.</p>` : ''}</section>` : ''}
-  ${isTeams(t) ? `<section><div class="row"><h2 class="grow">Teams</h2>${stepper('teams', 'teams', d.teams.length)}</div><div class="opts">${d.teams.map((x, i) => `<input id="tn-${i}" data-tn="${i}" aria-label="Name of team ${i + 1}" value="${esc(x.name)}" maxlength="30">`).join('')}</div>${t.players.length ? `<ul class="list">${t.players.map(p => `<li><span class="nm">${esc(p.name)}</span>${teamSelect(t, p, 'draft')}</li>`).join('')}</ul><button data-act="shuffle">Shuffle teams</button>` : ''}${unevenTeams(t) ? '<p class="note">Teams are uneven, so the bigger team may play more. The app shows matches played for each team.' + (d.score === 'points' ? ' Points % difference is fairer here.' : '') + '</p>' : ''}</section>` : ''}
-  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('courts', 'courts', d.courts)}</div><div class="row"><h2 class="grow">Rounds</h2>${full ? stepper('rounds', 'rounds', n) : '<span class="soft">Add players first</span>'}</div>
-  ${full ? `<p class="soft">${full === 1 ? '1 round lets' : full + ' rounds let'} everyone ${sizeOf(t) === 2 ? 'partner' : isTeams(t) ? 'play every opponent' : 'play'} ${isTeams(t) ? '' : 'everyone '}once.${n < full ? ' With fewer rounds, repeats are still avoided.' : n > full ? ' Extra rounds bring repeats.' : ''}</p>` : ''}</section>
-  ${need ? `<p class="soft">${need}</p>` : ''}
-  <button class="go wide" data-act="create"${need ? ' disabled' : ''}>Create match-ups</button>
-  <button class="plain bad" data-act="discard">Discard this set-up</button></main>`;
+  <div class="opts two">${d.format === 'singles' ? opt('rank', 'individual', d.rank, 'Individuals') + opt('rank', 'team', d.rank, 'Teams') : opt('partners', 'rotating', d.partners, 'Rotating partners') + opt('partners', 'fixed', d.partners, 'Fixed partners')}</div><p class="soft small">${about}</p></fieldset>
+  ${isPairs(t) && t.players.length ? `<section><div class="row"><h2 class="grow">Pairs</h2><button data-act="shuffle">Shuffle</button></div>${t.pairs.length ? `<ul class="list">${t.pairs.map((p, i) => `<li><span class="num" style="font-size:24px;width:24px">${i + 1}</span>${[0, 1].map(k => `<select id="slot-${2 * i + k}" data-slot="${2 * i + k}" aria-label="Pair ${i + 1}, player ${k + 1}">${t.players.map(q => `<option value="${esc(q.id)}"${q.id === (k ? p.b : p.a) ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`).join('')}</li>`).join('')}</ul>` : ''}${lonely(t).length ? `<p class="note">${esc(lonely(t)[0].name)} needs a partner. You can add one later.</p>` : ''}</section>` : ''}
+  ${isTeams(t) ? `<section><div class="row"><h2 class="grow">Teams</h2>${stepper('teams', 'teams', d.teams.length)}</div><div class="opts two">${d.teams.map((x, i) => `<input id="tn-${i}" data-tn="${i}" aria-label="Name of team ${i + 1}" value="${esc(x.name)}" maxlength="30">`).join('')}</div>${t.players.length ? `<ul class="list">${t.players.map(p => `<li><span class="nm">${esc(p.name)}</span>${teamSelect(t, p, 'draft')}</li>`).join('')}</ul><button data-act="shuffle">Shuffle teams</button>` : ''}${unevenTeams(t) ? '<p class="note">Teams are uneven, so the bigger team may play more. The app shows matches played for each team.' + (d.score === 'points' ? ' Points % difference is fairer here.' : '') + '</p>' : ''}</section>` : ''}
+  <fieldset><legend><h2>Winner decided by</h2></legend><div class="opts two">${Object.entries(SCORES).map(([k, s]) => opt('score', k, d.score, s[0])).join('')}</div><p class="soft small">${SCORES[d.score][1]}.</p></fieldset>
+  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('courts', 'courts', d.courts)}</div>${full ? `<div class="row"><h2 class="grow">Rounds</h2>${stepper('rounds', 'rounds', n)}</div>
+  <p class="soft small">${full === 1 ? '1 round lets' : full + ' rounds let'} everyone ${sizeOf(t) === 2 ? 'partner' : isTeams(t) ? 'play every opponent' : 'play'} ${isTeams(t) ? '' : 'everyone '}once.${n < full ? ' With fewer rounds, repeats are still avoided.' : n > full ? ' Extra rounds bring repeats.' : ''}</p>` : ''}</section>
+  ${edit ? '' : '<button class="plain bad" data-act="discard">Clear and start over</button>'}
+  <div class="savebar"><button class="go wide" data-act="save-event">Save tournament</button></div></main>`;
+}
+/* A saved tournament before its match-ups exist. */
+function readyView(t) {
+  const need = enough(t), n = need ? 0 : planned(t.setup, t), wait = lonely(t);
+  const row = (k, v) => `<li><span class="soft fact">${k}</span><span class="nm">${v}</span></li>`;
+  return top(t.name, nice(t.date), 'list') + appNav('list') + `<main class="wrap">
+  <section><ul class="list">${row('Format', kind(t))}${row('Winner', SCORES[t.score][0])}${row('Courts', t.courts)}${n ? row('Rounds', n) : ''}
+  ${isTeams(t) ? t.teams.map(x => row(esc(x.name), esc(t.players.filter(p => p.team === x.id).map(p => p.name).join(', ')) || 'No players yet')).join('') : isPairs(t) ? row('Pairs', t.pairs.map(p => esc(lines(t, p.id).join(' / '))).join('<br>') || 'None yet') + (wait.length ? row('No partner', esc(wait.map(p => p.name).join(', '))) : '') : row('Players', esc(t.players.map(p => p.name).join(', ')) || 'None yet')}</ul></section>
+  ${need ? `<p class="note">${need}</p>` : ''}
+  <button class="go wide" data-act="start"${need ? ' disabled' : ''}>Create match-ups</button>
+  <button class="wide" data-act="edit">Edit tournament</button>
+  <button class="plain bad" data-act="delete">Delete tournament</button></main>`;
 }
 const unevenTeams = t => { const c = t.teams.map(x => t.players.filter(p => p.team === x.id && !p.out).length); return t.players.length > 0 && Math.max(...c) !== Math.min(...c); };
 const teamSelect = (t, p, where) => `<select style="width:46%" id="team-${esc(p.id)}" data-team="${esc(p.id)}" data-where="${where}" aria-label="Team for ${esc(p.name)}">${t.teams.map(x => `<option value="${esc(x.id)}"${x.id === p.team ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
 
 /* ---------- tournament ---------- */
 function eventView() {
-  const t = ev(); if (!t) { view = 'home'; return home(); }
+  const t = ev(); if (!t) { view = 'list'; return listView(); }
+  if (!t.rounds.length) return readyView(t);
   const tabs = { matches: 'Matches', standings: 'Standings', players: 'Players', options: 'Options' };
   const wait = lonely(t);
-  return top(t.name, `${nice(t.date)}. ${kind(t)}`, 1) + `<nav class="tabs" aria-label="Tournament">${Object.entries(tabs).map(([k, v]) => `<button data-act="tab" data-id="${k}"${tab === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav><main class="wrap">
+  return top(t.name, `${nice(t.date)}. ${kind(t)}`, 'list') + `<nav class="tabs" aria-label="Tournament">${Object.entries(tabs).map(([k, v]) => `<button data-act="tab" data-id="${k}"${tab === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav><main class="wrap">
   ${t.stale && !t.done && tab !== 'options' ? `<section class="note warn"><p><b>Players have changed.</b> Update the match-ups that haven’t been played yet.</p><button data-act="rebuild">Update match-ups</button></section>` : ''}
   ${wait.length && !t.done && tab === 'players' ? `<section class="note"><p><b>${esc(wait.map(p => p.name).join(', '))}</b> ${wait.length > 1 ? 'have' : 'has'} no partner yet.</p>${wait.length > 1 ? '<button data-act="pair-up">Choose partners</button>' : '<p>Add one more player to make a pair.</p>'}</section>` : ''}
   ${{ matches, standings: standView, players: playersView, options: optionsView }[tab](t)}</main>`;
@@ -182,8 +250,7 @@ function standView(t) {
 function playersView(t) {
   const act = p => (t.done ? '' : p.out ? `<button class="plain" data-act="rejoin" data-id="${esc(p.id)}">Rejoin</button>` : `<button class="plain bad" data-act="withdraw" data-id="${esc(p.id)}" aria-label="Withdraw ${esc(p.name)}">Withdraw</button>`);
   const li = p => `<li><span class="nm">${esc(p.name)}${p.out ? ' <span class="soft">(withdrew)</span>' : ''}</span>${act(p)}</li>`;
-  const spare = db.roster.filter(p => !t.players.some(q => q.id === p.id || like(q.name, p.name)));
-  return `${t.done ? '' : `<section><h2>Add a player</h2><form data-form="late" class="row no"><input id="late" aria-label="Player name" placeholder="Newcomer’s name" autocomplete="off" maxlength="40"><button class="go">Add</button></form>${spare.length ? `<p class="soft small">Or tap someone you’ve saved:</p><div class="chips">${sorted(spare).map(p => `<button data-act="late-pick" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : ''}</section>`}
+  return `${t.done ? '' : `<section><h2>Add a player</h2>${comboBox('late', 'Type a player’s name')}</section>`}
   ${isTeams(t) ? t.teams.map(x => { const l = t.players.filter(p => p.team === x.id); return `<section class="team"><h2>${esc(x.name)} <span class="soft">${l.length}</span></h2><ul class="list">${l.map(li).join('')}</ul></section>`; }).join('')
     : isPairs(t) ? `<section><h2>Pairs</h2><ul class="list">${t.pairs.map(p => `<li><span class="nm">${esc(lines(t, p.id).join(' / '))}${isOut(t, p.id) ? ' <span class="soft">(withdrew)</span>' : ''}</span>${t.done ? '' : isOut(t, p.id) ? `<button class="plain" data-act="pair-in" data-id="${esc(p.id)}">Rejoin</button>` : `<button class="plain bad" data-act="pair-out" data-id="${esc(p.id)}">Withdraw</button>`}</li>`).join('')}</ul></section>${lonely(t).length ? `<section><h2>Without a partner</h2><ul class="list">${lonely(t).map(li).join('')}</ul></section>` : ''}`
     : `<section><h2>Players <span class="soft">${t.players.filter(p => !p.out).length}</span></h2><ul class="list">${t.players.map(li).join('')}</ul></section>`}`;
@@ -200,7 +267,7 @@ function optionsView(t) {
 
 function render() {
   const f = document.activeElement?.id, bar = document.querySelector('.rounds')?.scrollLeft;
-  $('app').innerHTML = { home, roster, new: newEvent, event: eventView }[view]();
+  $('app').innerHTML = { home, list: listView, roster, settings, new: newEvent, event: eventView }[view]();
   if (f && f !== 'app') $(f)?.focus({ preventScroll: true });
   const rs = document.querySelector('.rounds'), c = rs?.querySelector('[aria-current]');
   if (c) { rs.scrollLeft = bar || 0; const a = c.offsetLeft - rs.offsetLeft; if (a < rs.scrollLeft || a + 60 > rs.scrollLeft + rs.clientWidth) rs.scrollLeft = a - 80; }
@@ -257,7 +324,7 @@ function openPair() {
 }
 function openRename(id) {
   const p = db.roster.find(x => x.id === id);
-  show({ id, html: () => `<h2 id="sheet-title">Rename player</h2><form data-form="rename" style="padding:0"><input id="rename" aria-label="Player name" value="${esc(p.name)}" maxlength="40" autocomplete="off"><div class="row" style="margin-top:16px"><button class="go">Save name</button><button type="button" data-act="shut">Cancel</button></div></form>` });
+  show({ id, html: () => `<h2 id="sheet-title">Edit player</h2><form data-form="rename" style="padding:0"><input id="rename" aria-label="Player name" value="${esc(p.name)}" maxlength="40" autocomplete="off"><div class="row" style="margin-top:16px"><button class="go">Save name</button><button type="button" data-act="shut">Cancel</button><button type="button" class="plain bad" data-act="unroster" data-id="${esc(id)}">Remove player</button></div></form>` });
 }
 
 /* ---------- backup and sharing ---------- */
@@ -291,47 +358,74 @@ function sample() {
 }
 
 /* ---------- actions ---------- */
+/* Add someone to a saved tournament, started or not. False if they're already in. */
+function enrol(t, p) {
+  if (t.players.some(q => q.id === p.id || like(q.name, p.name))) return false;
+  if (!t.rounds.length) { t.setup.sel.push(p.id); t.setup.rounds = 0; applySetup(t, t.setup); }
+  else {
+    const n = { id: p.id, name: p.name }, count = x => t.players.filter(q => q.team === x.id && !q.out).length;
+    if (isTeams(t)) n.team = [...t.teams].sort((a, b) => count(a) - count(b))[0].id;
+    t.players.push(n); if (!isPairs(t)) t.stale = true;
+  }
+  save(t); return true;
+}
 function join(t, p) {
-  if (t.players.some(q => q.id === p.id || like(q.name, p.name))) return toast(`${p.name} is already in. Add an initial if this is someone else.`);
-  const n = { id: p.id, name: p.name };
-  if (isTeams(t)) n.team = [...t.teams].sort((a, b) => t.players.filter(q => q.team === a.id && !q.out).length - t.players.filter(q => q.team === b.id && !q.out).length)[0].id;
-  t.players.push(n); if (!isPairs(t)) t.stale = true;
-  save(t); render();
+  if (!enrol(t, p)) return toast(`${p.name} is already in. Add an initial if this is someone else.`);
+  render(); const n = person(t, p.id);
   if (isTeams(t)) show({ html: () => `<h2 id="sheet-title">Team for ${esc(n.name)}</h2>${teamSelect(t, n, 'event').replace('width:46%', '')}<button class="go wide" data-act="shut">Done</button>` });
   else toast(`${n.name} added.`);
 }
+const tickedPlayers = () => sorted(db.roster).filter(p => ticked.has(p.id));
 const ACT = {
-  home() { go('home'); }, roster() { go('roster'); },
-  new() { db.draft ||= blank(); save(); go('new'); },
-  open(d) { go('event', d.id); }, sample, shut, yes() { sheet.yes(); },
+  home() { go('home'); }, list() { go('list'); }, settings() { go('settings'); },
+  roster() { find = ''; ticked.clear(); go('roster'); },
+  choose(d) { choose(d.w, +d.i); },
+  leave() {
+    if (!edit) return go('home');
+    const back = () => { const id = edit.id; edit = null; go('event', id); };
+    JSON.stringify(edit.d) === edit.was ? back() : ask('Leave without saving?', 'Your changes to this tournament will be lost.', 'Leave', back, 1);
+  },
+  new() { edit = null; combo.draft.q = ''; db.draft ||= blank(); save(); go('new'); },
+  edit() { const t = ev(), d = structuredClone(t.setup); d.name = t.name; edit = { id: t.id, d, was: JSON.stringify(d) }; combo.draft.q = ''; go('new'); },
+  open(d) { combo.late.q = ''; go('event', d.id); }, sample, shut, yes() { sheet.yes(); },
   tab(d) { tab = d.id; if (tab === 'matches') roundAt = curRound(ev()); render(); scrollTo(0, 0); },
   round(d) { roundAt = +d.i; render(); },
   next() { roundAt = curRound(ev()); render(); scrollTo(0, 0); },
   async install() { installer.prompt(); await installer.userChoice; installer = null; render(); },
   /* roster */
   rename(d) { openRename(d.id); },
-  unroster(d) { const p = db.roster.find(x => x.id === d.id); ask(`Remove ${p.name}?`, 'They come off your saved list. Past tournaments keep their results.', 'Remove', () => { db.roster = db.roster.filter(x => x !== p); if (db.draft) db.draft.sel = db.draft.sel.filter(x => x !== p.id); save(); render(); }, 1); },
+  unroster(d) { const p = db.roster.find(x => x.id === d.id); ask(`Remove ${p.name}?`, 'They come off your saved list. Past tournaments keep their results.', 'Remove', () => { db.roster = db.roster.filter(x => x !== p); if (db.draft) db.draft.sel = db.draft.sel.filter(x => x !== p.id); ticked.delete(p.id); save(); render(); }, 1); },
   /* set-up */
-  pick(d) { const s = db.draft.sel, i = s.indexOf(d.id); i < 0 ? s.push(d.id) : s.splice(i, 1); db.draft.rounds = 0; save(); render(); },
-  'pick-all'() { const s = db.draft.sel; db.draft.sel = [...s, ...sorted(db.roster).map(p => p.id).filter(i => !s.includes(i))]; db.draft.rounds = 0; save(); render(); },
-  'pick-none'() { db.draft.sel = []; db.draft.rounds = 0; save(); render(); },
-  shuffle() { const d = db.draft; for (let i = d.sel.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [d.sel[i], d.sel[j]] = [d.sel[j], d.sel[i]]; } d.sel.forEach((id, i) => (d.teamOf[id] = d.teams[i % d.teams.length].id)); save(); render(); },
+  unpick(d) { const s = D(); s.sel = s.sel.filter(x => x !== d.id); s.rounds = 0; save(); render(); },
+  shuffle() { const d = D(); for (let i = d.sel.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [d.sel[i], d.sel[j]] = [d.sel[j], d.sel[i]]; } d.sel.forEach((id, i) => (d.teamOf[id] = d.teams[i % d.teams.length].id)); save(); render(); },
   step(x) {
     const by = +x.d, lim = (v, a, b) => Math.max(a, Math.min(b, v));
     if (x.k.startsWith('rb-')) { const k = x.k.slice(3); sheet[k] = lim(sheet[k] + by, 1, 40); return draw(); }
-    const d = db.draft;
+    const d = D();
     if (x.k === 'courts') { d.courts = lim(d.courts + by, 1, 20); d.rounds = 0; }
     if (x.k === 'rounds') d.rounds = lim(planned(d, draftEvent(d)) + by, 1, 40);
     if (x.k === 'teams') { const n = lim(d.teams.length + by, 2, 8); while (d.teams.length < n) { const c = 'ABCDEFGH'[d.teams.length]; d.teams.push({ id: c, name: 'Team ' + c }); } d.teams.length = n; d.teamOf = {}; d.rounds = 0; }
     save(); render();
   },
-  discard() { ask('Discard this set-up?', 'Your saved players stay.', 'Discard', () => { db.draft = null; save(); go('home'); }, 1); },
-  create() {
-    const d = db.draft, t = draftEvent(d); if (enough(t)) return;
-    t.name = tidy(d.name) || (t.format === 'singles' ? 'Singles round robin' : 'Doubles round robin'); t.teams.forEach((x, i) => (x.name = tidy(x.name) || 'Team ' + (i + 1)));
-    t.rounds = newRounds(schedule({ ...setup(t), rounds: planned(d, t) }));
-    db.events.push(t); db.draft = null; save(t); try { navigator.storage?.persist?.().catch(() => {}); } catch {} go('event', t.id);
+  discard() { ask('Clear this form?', 'Your saved players stay on the Players page.', 'Clear', () => { db.draft = blank(); save(); render(); scrollTo(0, 0); }, 1); },
+  'save-event'() {
+    const d = D(); let t = edit && db.events.find(x => x.id === edit.id);
+    if (!t) db.events.push(t = {});
+    applySetup(t, d); if (edit) edit = null; else db.draft = null;
+    save(t); try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+    go('event', t.id); toast('Tournament saved.');
   },
+  start() {
+    const t = ev(); if (enough(t)) return;
+    t.rounds = newRounds(schedule({ ...setup(t), rounds: planned(t.setup, t) })); delete t.setup; save(t); go('event', t.id);
+  },
+  /* adding from the Players page */
+  'add-ticked'() {
+    const l = db.events.filter(t => !t.done).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    show({ html: () => `<h2 id="sheet-title">Add ${many(ticked.size, 'player')} to</h2>${l.length ? `<ul class="list">${l.map(t => `<li><button class="t" data-act="add-to" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${esc(progress(t))}</span></button></li>`).join('')}</ul>` : ''}<button class="${l.length ? '' : 'go '}wide" data-act="add-to-new">${db.draft?.sel.length || db.draft?.name ? 'The new tournament you’re setting up' : 'A new tournament'}</button><button class="plain" data-act="shut">Cancel</button>` });
+  },
+  'add-to'(d) { const t = db.events.find(x => x.id === d.id), n = tickedPlayers().filter(p => enrol(t, p)).length; ticked.clear(); shut(); go('event', t.id); if (t.rounds.length) { tab = 'players'; render(); } toast(n ? `${many(n, 'player')} added.` : 'They were already in this tournament.'); },
+  'add-to-new'() { const l = tickedPlayers(); ticked.clear(); shut(); ACT.new(); for (const p of l) if (!D().sel.includes(p.id)) D().sel.push(p.id); D().rounds = 0; save(); render(); },
   /* tournament */
   match(d) { openMatch(d.id); }, rebuild: openRebuild, 'pair-up': openPair,
   bump(d) { const r = sheet.rows[+d.i]; r[d.k] = Math.max(0, Math.min(999, (+r[d.k] || 0) + +d.d)); $(`s-${d.i}-${d.k}`).value = r[d.k]; },
@@ -353,14 +447,13 @@ const ACT = {
     t.stale = false; save(t); shut(); tab = 'matches'; roundAt = s.from; render(); scrollTo(0, 0); toast('Match-ups updated.');
   },
   'do-pair'() { const t = ev(), { a, b } = sheet; if (a === b) return toast('Choose two different players.'); t.pairs.push({ id: 'pair-' + uid(), a, b }); t.stale = true; save(t); shut(); render(); },
-  'late-pick'(d) { join(ev(), db.roster.find(p => p.id === d.id)); },
   withdraw(d) { const t = ev(), p = person(t, d.id); ask(`Withdraw ${p.name}?`, 'Scores already entered still count. You’ll then update the remaining match-ups.', 'Withdraw', () => { p.out = true; t.stale = true; save(t); render(); }); },
   rejoin(d) { const t = ev(); person(t, d.id).out = false; if (!isPairs(t)) t.stale = true; save(t); render(); },
   'pair-out'(d) { const t = ev(); ask('Withdraw this pair?', 'Scores already entered still count. You’ll then update the remaining match-ups.', 'Withdraw', () => { const p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = true; t.stale = true; save(t); render(); }); },
   'pair-in'(d) { const t = ev(), p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = false; t.stale = true; save(t); render(); },
   finish() { const t = ev(), n = allMatches(t).filter(m => m.status === 'open').length; ask('Finish tournament?', (n ? `${many(n, 'match')} without a score won’t count. ` : '') + 'Scores are locked, and you can reopen it later.', 'Finish', () => { t.done = true; save(t); render(); scrollTo(0, 0); }); },
   reopen() { const t = ev(); t.done = false; save(t); render(); },
-  delete() { const t = ev(); ask(`Delete ${t.name}?`, 'All its scores go too. This can’t be undone.', 'Delete', () => { db.events = db.events.filter(x => x !== t); save(); go('home'); }, 1); },
+  delete() { const t = ev(); ask(`Delete ${t.name}?`, 'All its scores go too. This can’t be undone.', 'Delete', () => { db.events = db.events.filter(x => x !== t); save(); go('list'); }, 1); },
   async share() { const x = resultText(ev()); if (!framed && navigator.share) { try { await navigator.share({ text: x }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(x, 'Results copied. Paste them into a message.'); },
   /* backup */
   backup() { show({ html: () => `<h2 id="sheet-title">Back up</h2><p>Includes ${many(db.roster.length, 'player')} and ${many(db.events.length, 'tournament')}.</p>${framed ? '' : '<button class="go wide" data-act="save-file">Save backup file</button>'}<button class="wide" data-act="copy-backup">Copy backup as text</button><button class="plain" data-act="shut">Close</button>` }); },
@@ -371,37 +464,50 @@ const ACT = {
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act](b.dataset); });
 document.addEventListener('submit', e => {
   e.preventDefault();
-  const f = e.target.dataset.form, input = e.target.querySelector('input'), name = tidy(input.value);
+  const f = e.target.dataset.form;
+  if (combo[f]) return combo[f].q.trim() ? choose(f, combo[f].i) : $('add-' + f).focus();
+  const input = e.target.querySelector('input'), name = tidy(input.value);
   if (!name) return input.focus();
   if (f === 'rename') {
     const id = sheet.id; if (db.roster.some(p => p.id !== id && like(p.name, name))) return toast('Someone already has that name.');
     db.roster.find(p => p.id === id).name = name;
-    for (const t of db.events) { const p = person(t, id); if (p) { p.name = name; t.updated = Date.now(); } }
+    for (const t of db.events) { const p = person(t, id); if (p) { p.name = name; t.updated = Date.now(); } const k = t.setup?.known?.find(x => x.id === id); if (k) k.name = name; }
     save(); shut(); return render();
   }
   const had = db.roster.some(p => like(p.name, name)), p = addRoster(name);
-  if (f === 'roster') { save(); render(); if (had) toast(`${p.name} is already saved. Add an initial if this is someone else.`); }
-  if (f === 'draft-player') { if (db.draft.sel.includes(p.id)) toast(`${p.name} is already in. Add an initial if this is someone else.`); else { db.draft.sel.push(p.id); db.draft.rounds = 0; } save(); render(); }
-  if (f === 'late') join(ev(), p);
+  if (f === 'roster') { find = ''; save(); render(); toast(had ? `${p.name} is already saved. Add an initial if this is someone else.` : `${p.name} added.`); }
 });
 document.addEventListener('input', e => {
   const x = e.target, d = x.dataset;
+  if (d.combo) { combo[d.combo].q = x.value; combo[d.combo].i = 0; openCombo(d.combo); }
+  if (x.id === 'roster-name') { find = x.value.trim(); $('roster-rows').innerHTML = rosterRows(); }
   if (d.s) { x.value = x.value.replace(/\D/g, ''); sheet.rows[+d.i][d.s] = x.value; }
-  if (d.d && view === 'new' && x.tagName === 'INPUT') { db.draft[d.d] = x.value; save(); }
-  if (d.tn) { db.draft.teams[+d.tn].name = x.value; save(); }
+  if (d.d && view === 'new' && x.tagName === 'INPUT') { D()[d.d] = x.value; save(); }
+  if (d.tn) { D().teams[+d.tn].name = x.value; save(); }
 });
-document.addEventListener('focusin', e => { if (e.target.dataset?.s) e.target.select(); });
+document.addEventListener('focusin', e => { if (e.target.dataset?.s) e.target.select(); if (e.target.dataset?.combo) openCombo(e.target.dataset.combo); });
+document.addEventListener('focusout', e => { if (e.target.dataset?.combo) openCombo(e.target.dataset.combo, false); });
+/* Tapping a suggestion must not close the list before the tap lands. */
+document.addEventListener('mousedown', e => { if (e.target.closest('[role=listbox]')) e.preventDefault(); });
+document.addEventListener('keydown', e => {
+  const w = e.target.dataset?.combo; if (!w) return;
+  const c = combo[w], n = choices(w).length;
+  if (e.key === 'Escape') openCombo(w, false);
+  if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); c.i = (c.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; openCombo(w); }
+  if (e.key === 'Enter') { e.preventDefault(); if (c.q.trim() || c.i) choose(w, c.i); }
+});
 document.addEventListener('change', e => {
   const x = e.target, d = x.dataset, t = ev();
   if (x.type === 'radio') {
     if (x.name === 'o-score') { t.score = x.value; save(t); }
-    else { db.draft[x.name] = x.value; if (x.name !== 'score') db.draft.rounds = 0; save(); }
+    else { D()[x.name] = x.value; if (x.name !== 'score') D().rounds = 0; save(); }
     return render();
   }
+  if (d.tick) { x.checked ? ticked.add(d.tick) : ticked.delete(d.tick); return render(); }
   if (d.tn) return render();
   if (d.o) { const v = d.o === 'name' ? tidy(x.value) : x.value; if (v) t[d.o] = v; save(t); return render(); }
-  if (d.slot) { const s = db.draft.sel, i = +d.slot, j = s.indexOf(x.value); [s[i], s[j]] = [s[j], s[i]]; save(); return render(); }
-  if (d.team) { if (d.where === 'draft') { db.draft.sel.forEach((id, i) => (db.draft.teamOf[id] ||= db.draft.teams[i % db.draft.teams.length].id)); db.draft.teamOf[d.team] = x.value; db.draft.rounds = 0; save(); } else { person(t, d.team).team = x.value; t.stale = true; save(t); } return render(); }
+  if (d.slot) { const s = D().sel, i = +d.slot, j = s.indexOf(x.value); [s[i], s[j]] = [s[j], s[i]]; save(); return render(); }
+  if (d.team) { if (d.where === 'draft') { D().sel.forEach((id, i) => (D().teamOf[id] ||= D().teams[i % D().teams.length].id)); D().teamOf[d.team] = x.value; D().rounds = 0; save(); } else { person(t, d.team).team = x.value; t.stale = true; save(t); } return render(); }
   if (d.rb) { const end = sheet.from + sheet.left; sheet.from = +x.value; sheet.left = Math.max(1, end - sheet.from); return draw(); }
   if (d.pp) sheet[d.pp] = x.value;
   if (d.swap) {
@@ -412,9 +518,10 @@ document.addEventListener('change', e => {
 });
 
 /* ---------- offline and install ---------- */
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (view === 'home') render(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (view === 'settings') render(); });
 if (!framed && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { offline = true; if (view === 'home') render(); }).catch(() => {});
+  const first = !navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { offline = true; if (first) toast('Saved for offline use.'); if (view === 'settings') render(); }).catch(() => {});
 }
 render();
 }

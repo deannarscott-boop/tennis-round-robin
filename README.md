@@ -8,7 +8,7 @@ Phones only install an app like this from a secure (https) web address, so this 
 
 ## Install it on each device
 
-Open the address once while online and wait for "Saved for offline use" at the bottom of the home screen.
+Open the address once while online and check that Settings says "Saved for offline use".
 
 - iPhone or iPad: in Safari, tap Share, then Add to Home Screen.
 - Android: open the browser menu, then Install app.
@@ -18,7 +18,7 @@ After that it needs no signal. On iPhone, install first and enter players afterw
 
 ## Data
 
-Players and scores stay on the device that entered them. Use Back up and Restore to keep a copy or move to another device. Clearing browser data or removing the app deletes them.
+Players and scores stay on the device that entered them. Use Back up and Restore in Settings to keep a copy or move to another device. Clearing browser data or removing the app deletes them.
 
 ## Changing the app
 

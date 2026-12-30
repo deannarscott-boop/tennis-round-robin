@@ -604,7 +604,7 @@ document.addEventListener('change', e => {
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (view === 'settings') render(); });
 if (!framed && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const first = !navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { offline = true; if (first) toast('Saved for offline use.'); if (view === 'settings') render(); }).catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { offline = true; const say = () => ($('toast').classList.contains('on') ? setTimeout(say, 1000) : toast('Saved for offline use.')); if (first) say(); if (view === 'settings') render(); }).catch(() => {});
 }
 render();
 }

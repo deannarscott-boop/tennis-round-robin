@@ -27,5 +27,5 @@ Each player has a level: Novice, Intermediate, High Intermediate or Advanced. A 
 ## Changing the app
 
 - `engine.js` makes the match-ups and standings. `app.js` is the screens. `sw.js` handles offline use.
-- After any change, raise `VERSION` in `sw.js` so installed copies pick it up the next time they are online.
+- After any change, raise `VERSION` in `sw.js` so installed copies pick it up the next time they are online. The app then shows "New version ready" with an Update button.
 - Run the tests with `node --test tests/*.test.js`.

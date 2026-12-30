@@ -310,7 +310,7 @@ function rankTable(t, rows) {
   return `<table><thead><tr><th><span aria-label="Rank">#</span></th><th>${isTeams(t) && rows[0]?.team === undefined ? 'Team' : isPairs(t) ? 'Pair' : 'Player'}</th><th>${pct ? 'Points' : 'Played'}</th><th>${SCORES[t.score][2]}</th></tr></thead><tbody>${rows.map(r => `<tr class="${r.rank === 1 && r.played ? 'lead' : ''}"><td>${r.played ? r.rank : '–'}</td><td><b>${esc(r.name)}</b><small>${r.out ? 'Withdrew. ' : ''}${r.played ? line(r) : 'Not played yet'}</small></td><td>${!pct ? r.played : r.played ? `<span aria-label="${r.f} for, ${r.a} against">${r.f}–${r.a}</span>` : '–'}</td><td class="main">${r.played ? valueText(t, r) : '–'}</td></tr>`).join('')}</tbody></table>`;
 }
 /* A winner's name fills the spotlight: its longest word sets the size, and longer names start smaller. */
-const nameSize = n => `--fit:${Math.min(16, Math.max(...n.split(' ').map(w => w.length)))};--most:${n.length > 28 ? 46 : n.length > 14 ? 64 : n.length > 8 ? 84 : 116}px`;
+const nameSize = n => `--fit:${Math.min(16, Math.max(...n.split(' ').map(w => w.length)))};--most:${n.length > 28 ? 34 : n.length > 14 ? 44 : n.length > 8 ? 58 : 80}px`;
 const beam = i => `<svg class="beam" viewBox="0 0 390 232" preserveAspectRatio="none" aria-hidden="true"><path d="${i % 2 ? 'M226 0H270L344 232H48Z' : 'M120 0H164L348 232H46Z'}"/></svg><svg class="floor" viewBox="0 0 390 30" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="195" cy="30" rx="172" ry="28"/></svg>`;
 function standView(t) {
   const T = tables(t), team = isTeams(t), left = open(allMatches(t)), any = T.some(g => g.rows.some(r => r.played));
@@ -484,6 +484,7 @@ function join(t, p) {
   else toast(`${n.name} added.`);
 }
 const ACT = {
+  update() { location.reload(); },
   home() { go('home'); }, list() { go('list'); }, settings() { go('settings'); },
   roster() { find = ''; go('roster'); },
   choose(d) { fill(d.w, +d.i); },
@@ -617,6 +618,10 @@ document.addEventListener('change', e => {
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (view === 'settings') render(); });
 if (!framed && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const first = !navigator.serviceWorker.controller;
+  /* A newer copy has finished saving. This page keeps working on the old one until they choose to reload. */
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!first) $('update').innerHTML = '<div><span>New version ready</span><button data-act="update">Update</button></div>'; });
+  /* An installed app can stay open for days, so look again each time it comes back into view. */
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {}); });
   navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { offline = true; const say = () => ($('toast').classList.contains('on') ? setTimeout(say, 1000) : toast('Saved for offline use.')); if (first) say(); if (view === 'settings') render(); }).catch(() => {});
 }
 render();

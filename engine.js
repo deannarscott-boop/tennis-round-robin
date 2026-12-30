@@ -18,10 +18,13 @@
     const n = units.length, per = 2 * size, m = Math.min(courts, Math.floor(n / per));
     if (m < 1 || rounds < 1) return [];
     const at = new Map(units.map((u, i) => [u, i]));
-    const slots = per * m, OPP = 1, PART = 3, PLAY = 6, MATE = 60;
+    const slots = per * m, OPP = 1, PART = 3, PLAY = 6, MATE = 60, TEAM = 0.2;
     const mate = (i, j) => { const t = teamOf[units[i]]; return t != null && t === teamOf[units[j]]; };
 
+    const teams = [...new Set(units.map(u => teamOf[u]))], tm = units.map(u => teams.indexOf(teamOf[u])), g = teams.length;
+
     function run(start, hot) {
+      const meet = new Int16Array(g * g);
       const opp = new Int16Array(n * n), part = new Int16Array(n * n), play = new Int16Array(n);
       const bump = (arr, i, j, s, w) => {
         const o = arr[i * n + j]; arr[i * n + j] = arr[j * n + i] = o + s;
@@ -37,7 +40,10 @@
       };
       const game = (a, b, s) => {
         let c = side(a, s) + side(b, s);
-        for (const i of a) for (const j of b) c += bump(opp, i, j, s, OPP) + (mate(i, j) ? s * MATE : 0);
+        for (const i of a) for (const j of b) {
+          c += bump(opp, i, j, s, OPP) + (mate(i, j) ? s * MATE : 0);
+          if (g > 2) { const x = Math.min(tm[i], tm[j]) * g + Math.max(tm[i], tm[j]), o = meet[x]; meet[x] = o + s; c += TEAM * ((o + s) * (o + s) - o * o); }
+        }
         return c;
       };
       for (const h of history) {
@@ -135,6 +141,41 @@
     return Math.max(1, Math.ceil(pairs / (m * size)));
   }
 
+  /* Shuffle one round. It looks ahead so later shuffles stay fresh too, and hands back
+     the rounds it has in mind as `queue`; pass that in next time if nothing has changed.
+     Whoever has played least always gets a court first, and nobody in `sat` (who sat out
+     the last round) sits again if it can be helped. */
+  function nextRound(o, queue = [], avoid = null) {
+    const { units, size = 1, teamOf = {}, courts = 1, history = [], sat = [], rand = Math.random } = o;
+    const plays = Object.fromEntries(units.map(u => [u, 0])), met = {}, paired = {};
+    const each = (m, f) => { for (const a of m.a) for (const b of m.b) f(met, pairKey(a, b), 1); for (const x of [m.a, m.b]) if (x.length === 2) f(paired, pairKey(x[0], x[1]), 3); };
+    for (const m of history) { [...m.a, ...m.b].forEach(u => { if (u in plays) plays[u]++; }); each(m, (t, k) => (t[k] = (t[k] || 0) + 1)); }
+    const same = r => avoid && JSON.stringify(names(r)) === JSON.stringify(names(avoid));
+    const fair = r => {
+      const on = new Set(r.matches.flatMap(m => [...m.a, ...m.b])), off = units.filter(u => !on.has(u));
+      return Math.max(...[...on].map(u => plays[u])) <= Math.min(Infinity, ...off.map(u => plays[u]));
+    };
+    const cost = r => { let c = 0; for (const m of r.matches) { each(m, (t, k, w) => { const n = t[k] || 0; c += w * n * (n + 1); }); for (const a of m.a) for (const b of m.b) if (teamOf[a] != null && teamOf[a] === teamOf[b]) c += 99; }
+      const on = new Set(r.matches.flatMap(m => [...m.a, ...m.b])); return c + sat.filter(u => u in plays && !on.has(u)).length / 2; };
+    const pick = list => {
+      const ok = list.filter(r => fair(r) && !same(r)); if (!ok.length) return null;
+      const low = Math.min(...ok.map(cost)), best = ok.filter(r => cost(r) === low);
+      return { round: best[(rand() * best.length) | 0], cost: low };
+    };
+    const kept = pick(queue);
+    if (kept) return { round: kept.round, queue: queue.filter(r => r !== kept.round) };
+    const per = Math.max(1, Math.min(courts, Math.floor(units.length / (2 * size)))), done = Math.ceil(history.length / per);
+    const ahead = Math.max(1, Math.min(8, fullRounds(o) - done));
+    let top = null;
+    const offer = R => { const p = pick(R); if (p && (!top || p.cost < top.cost)) top = { ...p, queue: R.filter(r => r !== p.round) }; };
+    offer(schedule({ ...o, rounds: ahead }));
+    if (!top || top.cost > 0) for (let k = 0; k < 3; k++) offer(schedule({ ...o, rounds: 1 }));
+    if (!top) top = { round: schedule({ ...o, rounds: 1 })[0], queue: [] };
+    return { round: top.round, queue: top.queue };
+  }
+  /* A round without regard to court order or sides. */
+  const names = r => r.matches.map(m => [[...m.a].sort().join('+'), [...m.b].sort().join('+')].sort().join(' v ')).sort();
+
   /* How often the busiest pairing happens. */
   function repeats(matches) {
     const o = {}, p = {}, inc = (m, a, b) => { const k = pairKey(a, b); m[k] = (m[k] || 0) + 1; };
@@ -206,6 +247,6 @@
     return out;
   }
 
-  const api = { schedule, fullRounds, repeats, tally, standings, pctOf };
+  const api = { schedule, nextRound, names, fullRounds, repeats, tally, standings, pctOf };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

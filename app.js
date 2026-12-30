@@ -1,5 +1,5 @@
 {
-const { schedule, fullRounds, repeats, tally, standings } = Engine;
+const { nextRound, names, repeats, tally, standings } = Engine;
 const KEY = 'tennis-round-robin.v1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -30,6 +30,14 @@ function check(d) {
 }
 try { const s = localStorage.getItem(KEY); if (s) db = { draft: null, ...check(JSON.parse(s)) }; }
 catch (e) { try { const raw = localStorage.getItem(KEY); if (raw) localStorage.setItem(KEY + '.damaged', raw); } catch {} }
+/* Older versions made every round up front. Rounds now come one shuffle at a time, so keep
+   everything up to the first round without scores and drop the untouched ones after it. */
+function byRound(t) {
+  if (t.byRound) return t;
+  if (!t.done) t.rounds.length = Math.min(t.rounds.length, t.rounds.reduce((x, r, i) => (r.matches.some(m => m.status !== 'open') ? i : x), -1) + 2);
+  delete t.stale; t.byRound = true; return t;
+}
+db.events.forEach(byRound);
 function save(t) {
   if (t) t.updated = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(db)); canSave = true; }
@@ -50,10 +58,12 @@ const isOut = (t, u) => { const p = t.pairs.find(x => x.id === u); return p ? p.
 const units = t => (isPairs(t) ? t.pairs : t.players).map(x => x.id).filter(u => !isOut(t, u));
 const lonely = t => (isPairs(t) ? t.players.filter(p => !p.out && !t.pairs.some(x => !x.out && (x.a === p.id || x.b === p.id))) : []);
 const teamMap = t => (isTeams(t) ? Object.fromEntries(t.players.map(p => [p.id, p.team])) : {});
-const setup = t => ({ units: units(t), size: sizeOf(t), teamOf: teamMap(t), courts: t.courts });
 const allMatches = t => t.rounds.flatMap(r => r.matches);
 const minUnits = t => 2 * sizeOf(t);
-const newRounds = list => list.map(r => ({ id: uid(), matches: r.matches.map(m => ({ id: uid(), a: m.a, b: m.b, rows: [], status: 'open' })) }));
+const open = l => l.filter(m => m.status === 'open').length;
+const fresh = r => r.matches.every(m => m.status === 'open');
+const sitting = (t, r) => { const on = new Set(r.matches.flatMap(m => [...m.a, ...m.b])); return units(t).filter(u => !on.has(u)); };
+const countLine = n => `<p class="count">No. of Players: <b>${n}</b></p>`;
 const table = (t, teams = isTeams(t)) => standings({
   entries: teams ? t.teams : isPairs(t) ? t.pairs.map(p => ({ id: p.id, name: lines(t, p.id).join(' / '), out: isOut(t, p.id) })) : t.players,
   matches: allMatches(t), score: t.score, keyOf: teams ? id => person(t, id)?.team : x => x
@@ -61,38 +71,35 @@ const table = (t, teams = isTeams(t)) => standings({
 const pctText = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
 const valueText = (t, r) => (t.score === 'pct' ? pctText(r.value) : r.value);
 const kind = t => (t.format === 'singles' ? (isTeams(t) ? 'Singles, team scoring' : 'Singles') : isPairs(t) ? 'Doubles, fixed partners' : 'Doubles, rotating partners');
-const curRound = t => { const i = t.rounds.findIndex(r => r.matches.some(m => m.status === 'open')); return i < 0 ? Math.max(0, t.rounds.length - 1) : i; };
-const lastScored = t => t.rounds.reduce((x, r, i) => (r.matches.some(m => m.status !== 'open') ? i : x), -1);
+const curRound = t => Math.max(0, t.rounds.length - 1);
 
 /* ---------- where we are ---------- */
 /* set-up in progress: a new tournament (kept if the app closes) or a saved one being edited */
 let edit = null;
 const D = () => (edit ? edit.d : db.draft);
-const APP = { list: 'Tournaments', roster: 'Players', settings: 'Settings' };
-const appNav = cur => `<nav class="tabs" aria-label="Main">${Object.entries(APP).map(([k, v]) => `<button data-act="${k}"${cur === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav>`;
 let view = 'home', evId = null, tab = 'matches', roundAt = 0, installer = null, offline = false;
 const ev = () => db.events.find(t => t.id === evId);
 const framed = (() => { try { return window.top !== window; } catch { return true; } })();
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-function go(v, id) { view = v; if (id) { evId = id; tab = 'matches'; roundAt = curRound(ev()); } render(); scrollTo(0, 0); }
+function go(v, id) { view = v; if (id) { evId = id; tab = ev().done ? 'standings' : 'matches'; roundAt = curRound(ev()); } render(); scrollTo(0, 0); }
 
 const top = (title, sub, back) => `<header class="bar"><div class="wrap">${back ? `<button class="back" data-act="${back}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 6 10l7 7"/></svg></button>` : ''}<div class="grow"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div></header>`;
 const opt = (name, val, cur, label, small, off) => `<label class="opt"${off ? ' style="opacity:.45"' : ''}><input type="radio" name="${name}" id="${name}-${val}" value="${val}"${cur === val ? ' checked' : ''}${off ? ' disabled' : ''}>${label}${small ? `<small>${small}</small>` : ''}</label>`;
 const stepper = (id, label, v) => `<div class="step" role="group" aria-label="${label}"><button type="button" id="${id}-less" data-act="step" data-k="${id}" data-d="-1" aria-label="Fewer ${label}">−</button><output class="num">${v}</output><button type="button" id="${id}-more" data-act="step" data-k="${id}" data-d="1" aria-label="More ${label}">+</button></div>`;
 
 /* ---------- home ---------- */
-const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><h1>Tennis round robin</h1><button class="go" data-act="new">Create new tournament</button></div>${appNav()}`;
+const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><h1>RSC Tennis Tournament</h1><button class="go" data-act="new">Create new tournament</button></div><nav class="tabs" aria-label="Main"><button data-act="list">Tournaments</button><button data-act="roster">Players</button><button data-act="settings">Settings</button></nav>`;
 
 /* ---------- tournaments on this device ---------- */
 function progress(t) {
   if (!t.rounds.length) return `Not started, ${many(t.players.length, 'player')}`;
   if (t.done) { const w = table(t).filter(r => r.rank === 1 && r.played); return w.length ? 'Won by ' + w.map(r => r.name).join(', ') : 'Finished'; }
-  const m = allMatches(t); return `${m.filter(x => x.status !== 'open').length} of ${m.length} matches scored`;
+  const m = allMatches(t); return `Round ${t.rounds.length}. ${open(m) ? many(open(m), 'match') + ' to score' : 'All matches scored'}`;
 }
 function listView() {
   const evs = [...db.events].sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.updated || 0) - (a.updated || 0));
   const group = (title, l) => (l.length ? `<section><h2>${title}</h2><ul class="list">${l.map(t => `<li><button class="t" data-act="open" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${kind(t)}</span><span class="small st">${esc(progress(t))}</span></button></li>`).join('')}</ul></section>` : '');
-  return top('Tournaments', '', 'home') + appNav('list') + `<main class="wrap">${evs.length ? group('Current', evs.filter(t => !t.done)) + group('Finished', evs.filter(t => t.done))
+  return top('Tournaments', '', 'home') + `<main class="wrap">${evs.length ? group('Current tournaments', evs.filter(t => !t.done)) + group('Past tournaments', evs.filter(t => t.done))
     : '<section><h2>No tournaments yet</h2><p class="soft">Tournaments you create on this device are listed here. Open a sample to see how scoring works.</p><div class="row"><button class="go" data-act="new">Create new tournament</button><button data-act="sample">Open a sample</button></div></section>'}</main>`;
 }
 
@@ -104,55 +111,52 @@ function settings() {
     : ios ? 'In Safari, tap Share, then “Add to Home Screen”. After that it opens like any other app, with no signal needed.'
     : /android/i.test(navigator.userAgent) ? 'Open the browser menu and choose “Install app” or “Add to Home screen”.'
     : 'In Chrome or Edge, use the install icon in the address bar. In Safari on a Mac, choose File, then “Add to Dock”.';
-  return top('Settings', '', 'home') + appNav('settings') + `<main class="wrap">
+  return top('Settings', '', 'home') + `<main class="wrap">
   <section><h2>Backup</h2><p class="soft">Everything is stored only on this device. Save a backup to keep a copy or move to another device.</p><div class="row"><button data-act="backup">Back up</button><button data-act="restore">Restore</button></div></section>
   <section><h2>${framed ? 'Preview' : 'Offline use'}</h2><p class="soft">${how}</p>${offline ? '<p><b>Saved for offline use.</b></p>' : ''}${installer ? '<button class="go" data-act="install">Install</button>' : ''}</section></main>`;
 }
 
 /* ---------- players ---------- */
-let find = '', ticked = new Set();
-function rosterRows() {
-  const l = sorted(db.roster).filter(p => p.name.toLowerCase().includes(find.toLowerCase()));
-  return l.length ? `<ul class="list">${l.map(p => `<li><label class="tick"><input type="checkbox" id="tk-${esc(p.id)}" data-tick="${esc(p.id)}"${ticked.has(p.id) ? ' checked' : ''}><span>${esc(p.name)}</span></label><button class="plain" data-act="rename" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">Edit</button></li>`).join('')}</ul>`
-    : `<p class="soft">${db.roster.length ? 'No match. Tap Add to save this as a new player.' : 'No players yet. Anyone you add to a tournament is saved here too.'}</p>`;
-}
-const roster = () => top('Players', '', 'home') + appNav('roster') + `<main class="wrap">
-  <form data-form="roster" class="row no"><input id="roster-name" aria-label="Find or add a player" placeholder="Find or add a player" autocomplete="off" maxlength="40" value="${esc(find)}"><button class="go">Add</button></form>
-  ${db.roster.length ? '<p class="soft small">Tick players to add them to a tournament.</p>' : ''}<section id="roster-rows">${rosterRows()}</section>
-  ${ticked.size ? `<div class="savebar over"><button class="go wide" data-act="add-ticked">Add ${many(ticked.size, 'player')} to a tournament</button></div>` : ''}</main>`;
-
-/* ---------- type-ahead for adding players ---------- */
-const combo = { draft: { q: '', i: 0 }, late: { q: '', i: 0 } };
-const taken = w => (w === 'draft' ? draftEvent(D()) : ev()).players;
-function choices(w) {
-  const q = combo[w].q.trim().toLowerCase(), inn = taken(w);
-  const score = n => (n === q ? 0 : n.startsWith(q) ? 1 : n.split(' ').some(x => x.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9);
-  const l = sorted(db.roster).filter(p => !inn.some(x => x.id === p.id || like(x.name, p.name))).map(p => ({ id: p.id, name: p.name, s: score(p.name.toLowerCase()) })).filter(p => p.s < 9).sort((a, b) => a.s - b.s);
-  if (q && ![...inn, ...db.roster].some(p => like(p.name, tidy(q)))) l.push({ fresh: tidy(combo[w].q) });
-  return l;
-}
-const comboBox = (w, label) => `<form data-form="${w}" class="row no combo"><div class="grow"><input id="add-${w}" data-combo="${w}" role="combobox" aria-expanded="false" aria-controls="opts-${w}" aria-autocomplete="list" aria-label="${label}" placeholder="${label}" value="${esc(combo[w].q)}" autocomplete="off" autocapitalize="words" maxlength="40"><ul id="opts-${w}" role="listbox" aria-label="Matching players" hidden></ul></div><button${w === 'late' ? ' class="go"' : ''}>Add</button></form>`;
-function openCombo(w, on = true) {
-  const ul = $('opts-' + w), inp = $('add-' + w); if (!ul) return;
-  const c = combo[w], l = on ? choices(w) : []; c.i = Math.max(0, Math.min(c.i, l.length - 1));
-  const dup = on && !l.length && c.q.trim() && taken(w).some(p => like(p.name, tidy(c.q)));
-  ul.innerHTML = l.map((o, i) => `<li role="option" id="op-${w}-${i}" aria-selected="${i === c.i}" data-act="choose" data-w="${w}" data-i="${i}">${o.fresh ? `Add “${esc(o.fresh)}” as a new player` : esc(o.name)}</li>`).join('') + (dup ? '<li class="soft">Already in this tournament</li>' : '');
-  ul.hidden = !ul.innerHTML; inp.setAttribute('aria-expanded', !ul.hidden);
-  l.length ? inp.setAttribute('aria-activedescendant', `op-${w}-${c.i}`) : inp.removeAttribute('aria-activedescendant');
-  $(`op-${w}-${c.i}`)?.scrollIntoView({ block: 'nearest' });
-}
-function choose(w, i) {
-  const o = choices(w)[i], c = combo[w];
-  if (!o) { if (c.q.trim()) toast(`${tidy(c.q)} is already in. Add an initial if this is someone else.`); return $('add-' + w).focus(); }
-  const p = o.id ? db.roster.find(x => x.id === o.id) : addRoster(o.fresh);
-  c.q = ''; c.i = 0;
-  if (w === 'late') return join(ev(), p);
-  D().sel.push(p.id); D().rounds = 0; save(); render(); $('add-draft').focus();
-}
+let find = '';
 const sorted = l => [...l].sort((a, b) => a.name.localeCompare(b.name));
 function addRoster(name) {
   const old = db.roster.find(p => like(p.name, name)); if (old) return old;
   const p = { id: uid(), name }; db.roster.push(p); return p;
+}
+function rosterRows() {
+  const l = sorted(db.roster).filter(p => p.name.toLowerCase().includes(find.toLowerCase()));
+  return l.length ? `<ul class="list">${l.map(p => `<li><span class="nm">${esc(p.name)}</span><button class="plain" data-act="rename" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">Edit</button></li>`).join('')}</ul>`
+    : `<p class="soft">${db.roster.length ? 'No match. Tap Add to save this as a new player.' : 'No players yet. Anyone you add to a tournament is saved here too.'}</p>`;
+}
+const roster = () => top('Players', `No. of Players: ${db.roster.length}`, 'home') + `<main class="wrap">
+  <form data-form="roster" class="row no"><input id="roster-name" aria-label="Find or add a player" placeholder="Find or add a player" autocomplete="off" maxlength="40" value="${esc(find)}"><button class="go">Add</button></form>
+  <section id="roster-rows">${rosterRows()}</section></main>`;
+
+/* ---------- type-ahead: picking a name fills the box, Add puts them in ---------- */
+const combo = { draft: { q: '', i: -1 }, late: { q: '', i: -1 } };
+const taken = w => (w === 'draft' ? draftEvent(D()) : ev()).players;
+function choices(w) {
+  const q = combo[w].q.trim().toLowerCase(), inn = taken(w);
+  const score = n => (n === q ? 0 : n.startsWith(q) ? 1 : n.split(' ').some(x => x.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9);
+  return sorted(db.roster).filter(p => !inn.some(x => x.id === p.id || like(x.name, p.name))).map(p => ({ name: p.name, s: score(p.name.toLowerCase()) })).filter(p => p.s < 9).sort((a, b) => a.s - b.s);
+}
+const comboBox = (w, label) => `<form data-form="${w}" class="row no combo"><div class="grow"><input id="add-${w}" data-combo="${w}" role="combobox" aria-expanded="false" aria-controls="opts-${w}" aria-autocomplete="list" aria-label="${label}" placeholder="${label}" value="${esc(combo[w].q)}" autocomplete="off" autocapitalize="words" maxlength="40"><ul id="opts-${w}" role="listbox" aria-label="Saved players" hidden></ul></div><button class="go">Add</button></form>`;
+function openCombo(w, on = true) {
+  const ul = $('opts-' + w), inp = $('add-' + w); if (!ul) return;
+  const c = combo[w], l = on ? choices(w) : [], q = tidy(c.q);
+  const note = on && q && !l.length ? (taken(w).some(p => like(p.name, q)) ? 'Already in this tournament' : 'New player. Tap Add to include them.') : '';
+  ul.innerHTML = l.map((o, i) => `<li role="option" id="op-${w}-${i}" aria-selected="${i === c.i}" data-act="choose" data-w="${w}" data-i="${i}">${esc(o.name)}</li>`).join('') + (note ? `<li class="soft">${note}</li>` : '');
+  ul.hidden = !ul.innerHTML; inp.setAttribute('aria-expanded', !ul.hidden);
+  c.i >= 0 && l.length ? inp.setAttribute('aria-activedescendant', `op-${w}-${c.i}`) : inp.removeAttribute('aria-activedescendant');
+  $(`op-${w}-${c.i}`)?.scrollIntoView({ block: 'nearest' });
+}
+function fill(w, i) { const c = combo[w], o = choices(w)[i]; if (!o) return; c.q = $('add-' + w).value = o.name; c.i = -1; openCombo(w, false); }
+function addTyped(w) {
+  const c = combo[w], name = tidy(c.q); if (!name) return $('add-' + w).focus();
+  if (taken(w).some(p => like(p.name, name))) return toast(`${name} is already in. Add an initial if this is someone else.`);
+  const p = addRoster(name); c.q = ''; c.i = -1;
+  if (w === 'late') return join(ev(), p);
+  D().sel.push(p.id); save(); render(); $('add-draft').focus();
 }
 
 /* ---------- set-up ---------- */
@@ -163,8 +167,6 @@ function draftEvent(d) {
   if (d.format === 'doubles' && d.partners === 'fixed') for (let i = 0; i + 1 < players.length; i += 2) pairs.push({ id: 'pair-' + players[i].id, a: players[i].id, b: players[i + 1].id });
   return { id: uid(), name: d.name, date: d.date, format: d.format, partners: d.partners, rank: d.rank, score: d.score, courts: d.courts, players, pairs, teams: d.format === 'singles' && d.rank === 'team' ? d.teams.map(x => ({ ...x })) : [], rounds: [] };
 }
-const fullOf = t => { const s = setup(t); return s.units.length < minUnits(t) ? 0 : fullRounds(s); };
-const planned = (d, t) => d.rounds || Math.min(fullOf(t), 10);
 function enough(t) {
   if (units(t).length < minUnits(t)) return isPairs(t) ? 'Add at least 4 players to make 2 pairs.' : sizeOf(t) === 2 ? 'Add at least 4 players.' : 'Add at least 2 players.';
   if (isTeams(t) && new Set(units(t).map(u => person(t, u).team)).size < 2) return 'Put players in at least 2 teams.';
@@ -177,31 +179,30 @@ function applySetup(t, d) {
   return Object.assign(t, n, { id: t.id || n.id, name: tidy(d.name) || (d.format === 'singles' ? 'Singles round robin' : 'Doubles round robin'), setup: d });
 }
 function newEvent() {
-  const d = D(), t = draftEvent(d), full = fullOf(t), n = planned(d, t);
+  const d = D(), t = draftEvent(d);
   const about = d.format === 'singles' ? (d.rank === 'team' ? 'Each player’s score counts for their team.' : 'Each player is ranked on their own.') : d.partners === 'fixed' ? 'Partners stay together, and each pair is ranked.' : 'Partners change each round, and each player is ranked.';
   return top(edit ? 'Edit tournament' : 'New tournament', '', 'leave') + `<main class="wrap form">
   <section class="opts"><label>Tournament name<input id="d-name" data-d="name" value="${esc(d.name)}" placeholder="Saturday round robin" maxlength="60" autocomplete="off"></label><label>Date<input id="d-date" data-d="date" type="date" value="${esc(d.date)}"></label></section>
-  <section><h2>Players <span class="soft">${t.players.length || ''}</span></h2>${comboBox('draft', 'Type a player’s name')}
+  <section><h2>Players</h2>${countLine(t.players.length)}${comboBox('draft', 'Type a player’s name')}
   ${t.players.length ? `<div class="chips">${t.players.map(p => `<button class="chip" data-act="unpick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${esc(p.name)}<svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>`).join('')}</div>` : '<p class="soft small">You can also add players later.</p>'}</section>
   <fieldset><legend><h2>Format</h2></legend><div class="opts two">${opt('format', 'singles', d.format, 'Singles')}${opt('format', 'doubles', d.format, 'Doubles')}</div>
   <div class="opts two">${d.format === 'singles' ? opt('rank', 'individual', d.rank, 'Individuals') + opt('rank', 'team', d.rank, 'Teams') : opt('partners', 'rotating', d.partners, 'Rotating partners') + opt('partners', 'fixed', d.partners, 'Fixed partners')}</div><p class="soft small">${about}</p></fieldset>
-  ${isPairs(t) && t.players.length ? `<section><div class="row"><h2 class="grow">Pairs</h2><button data-act="shuffle">Shuffle</button></div>${t.pairs.length ? `<ul class="list">${t.pairs.map((p, i) => `<li><span class="num" style="font-size:24px;width:24px">${i + 1}</span>${[0, 1].map(k => `<select id="slot-${2 * i + k}" data-slot="${2 * i + k}" aria-label="Pair ${i + 1}, player ${k + 1}">${t.players.map(q => `<option value="${esc(q.id)}"${q.id === (k ? p.b : p.a) ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`).join('')}</li>`).join('')}</ul>` : ''}${lonely(t).length ? `<p class="note">${esc(lonely(t)[0].name)} needs a partner. You can add one later.</p>` : ''}</section>` : ''}
-  ${isTeams(t) ? `<section><div class="row"><h2 class="grow">Teams</h2>${stepper('teams', 'teams', d.teams.length)}</div><div class="opts two">${d.teams.map((x, i) => `<input id="tn-${i}" data-tn="${i}" aria-label="Name of team ${i + 1}" value="${esc(x.name)}" maxlength="30">`).join('')}</div>${t.players.length ? `<ul class="list">${t.players.map(p => `<li><span class="nm">${esc(p.name)}</span>${teamSelect(t, p, 'draft')}</li>`).join('')}</ul><button data-act="shuffle">Shuffle teams</button>` : ''}${unevenTeams(t) ? '<p class="note">Teams are uneven, so the bigger team may play more. The app shows matches played for each team.' + (d.score === 'points' ? ' Points % difference is fairer here.' : '') + '</p>' : ''}</section>` : ''}
+  ${isPairs(t) && t.players.length ? `<section><div class="row"><h2 class="grow">Pairs</h2></div>${t.pairs.length ? `<ul class="list">${t.pairs.map((p, i) => `<li><span class="num" style="font-size:24px;width:24px">${i + 1}</span>${[0, 1].map(k => `<select id="slot-${2 * i + k}" data-slot="${2 * i + k}" aria-label="Pair ${i + 1}, player ${k + 1}">${t.players.map(q => `<option value="${esc(q.id)}"${q.id === (k ? p.b : p.a) ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`).join('')}</li>`).join('')}</ul>` : ''}${t.pairs.length > 1 ? '<button data-act="random">Pick partners at random</button>' : ''}${lonely(t).length ? `<p class="note">${esc(lonely(t)[0].name)} needs a partner. You can add one later.</p>` : ''}</section>` : ''}
+  ${isTeams(t) ? `<section><div class="row"><h2 class="grow">Teams</h2>${stepper('teams', 'teams', d.teams.length)}</div><div class="opts two">${d.teams.map((x, i) => `<input id="tn-${i}" data-tn="${i}" aria-label="Name of team ${i + 1}" value="${esc(x.name)}" maxlength="30">`).join('')}</div>${t.players.length ? `<ul class="list">${t.players.map(p => `<li><span class="nm">${esc(p.name)}</span>${teamSelect(t, p, 'draft')}</li>`).join('')}</ul><button data-act="random">Pick teams at random</button>` : ''}${unevenTeams(t) ? '<p class="note">Teams are uneven, so the bigger team may play more. The app shows matches played for each team.' + (d.score === 'points' ? ' Points % difference is fairer here.' : '') + '</p>' : ''}</section>` : ''}
   <fieldset><legend><h2>Winner decided by</h2></legend><div class="opts two">${Object.entries(SCORES).map(([k, s]) => opt('score', k, d.score, s[0])).join('')}</div><p class="soft small">${SCORES[d.score][1]}.</p></fieldset>
-  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('courts', 'courts', d.courts)}</div>${full ? `<div class="row"><h2 class="grow">Rounds</h2>${stepper('rounds', 'rounds', n)}</div>
-  <p class="soft small">${full === 1 ? '1 round lets' : full + ' rounds let'} everyone ${sizeOf(t) === 2 ? 'partner' : isTeams(t) ? 'play every opponent' : 'play'} ${isTeams(t) ? '' : 'everyone '}once.${n < full ? ' With fewer rounds, repeats are still avoided.' : n > full ? ' Extra rounds bring repeats.' : ''}</p>` : ''}</section>
+  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('courts', 'courts', d.courts)}</div><p class="soft small">Extra players sit out and get a court first in the next round.</p></section>
   ${edit ? '' : '<button class="plain bad" data-act="discard">Clear and start over</button>'}
   <div class="savebar"><button class="go wide" data-act="save-event">Save tournament</button></div></main>`;
 }
 /* A saved tournament before its match-ups exist. */
 function readyView(t) {
-  const need = enough(t), n = need ? 0 : planned(t.setup, t), wait = lonely(t);
+  const need = enough(t), wait = lonely(t);
   const row = (k, v) => `<li><span class="soft fact">${k}</span><span class="nm">${v}</span></li>`;
-  return top(t.name, nice(t.date), 'list') + appNav('list') + `<main class="wrap">
-  <section><ul class="list">${row('Format', kind(t))}${row('Winner', SCORES[t.score][0])}${row('Courts', t.courts)}${n ? row('Rounds', n) : ''}
+  return top(t.name, nice(t.date), 'list') + `<main class="wrap">
+  <section><ul class="list">${row('Format', kind(t))}${row('Winner', SCORES[t.score][0])}${row('Courts', t.courts)}${row('No. of Players', t.players.length)}
   ${isTeams(t) ? t.teams.map(x => row(esc(x.name), esc(t.players.filter(p => p.team === x.id).map(p => p.name).join(', ')) || 'No players yet')).join('') : isPairs(t) ? row('Pairs', t.pairs.map(p => esc(lines(t, p.id).join(' / '))).join('<br>') || 'None yet') + (wait.length ? row('No partner', esc(wait.map(p => p.name).join(', '))) : '') : row('Players', esc(t.players.map(p => p.name).join(', ')) || 'None yet')}</ul></section>
   ${need ? `<p class="note">${need}</p>` : ''}
-  <button class="go wide" data-act="start"${need ? ' disabled' : ''}>Create match-ups</button>
+  <button class="go wide" data-act="shuffle"${need ? ' disabled' : ''}>Shuffle players for round 1</button>
   <button class="wide" data-act="edit">Edit tournament</button>
   <button class="plain bad" data-act="delete">Delete tournament</button></main>`;
 }
@@ -212,27 +213,27 @@ const teamSelect = (t, p, where) => `<select style="width:46%" id="team-${esc(p.
 function eventView() {
   const t = ev(); if (!t) { view = 'list'; return listView(); }
   if (!t.rounds.length) return readyView(t);
-  const tabs = { matches: 'Matches', standings: 'Standings', players: 'Players', options: 'Options' };
+  const tabs = t.done ? { standings: 'Results', matches: 'Matches' } : { matches: 'Matches', standings: 'Standings', players: 'Players', options: 'Options' };
+  if (!tabs[tab]) tab = 'standings';
   const wait = lonely(t);
   return top(t.name, `${nice(t.date)}. ${kind(t)}`, 'list') + `<nav class="tabs" aria-label="Tournament">${Object.entries(tabs).map(([k, v]) => `<button data-act="tab" data-id="${k}"${tab === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav><main class="wrap">
-  ${t.stale && !t.done && tab !== 'options' ? `<section class="note warn"><p><b>Players have changed.</b> Update the match-ups that haven’t been played yet.</p><button data-act="rebuild">Update match-ups</button></section>` : ''}
   ${wait.length && !t.done && tab === 'players' ? `<section class="note"><p><b>${esc(wait.map(p => p.name).join(', '))}</b> ${wait.length > 1 ? 'have' : 'has'} no partner yet.</p>${wait.length > 1 ? '<button data-act="pair-up">Choose partners</button>' : '<p>Add one more player to make a pair.</p>'}</section>` : ''}
   ${{ matches, standings: standView, players: playersView, options: optionsView }[tab](t)}</main>`;
 }
 function matches(t) {
-  roundAt = Math.min(roundAt, t.rounds.length - 1);
-  const r = t.rounds[Math.max(0, roundAt)]; if (!r) return '<p class="soft">No match-ups yet.</p>';
-  const on = new Set(r.matches.flatMap(m => [...m.a, ...m.b])), sit = units(t).filter(u => !on.has(u));
-  const left = allMatches(t).filter(m => m.status === 'open').length;
-  return `<div class="rounds" role="group" aria-label="Rounds">${t.rounds.map((q, i) => `<button id="rd-${i}" data-act="round" data-i="${i}" aria-label="Round ${i + 1}" class="${q.matches.every(m => m.status !== 'open') ? 'done' : ''}"${i === roundAt ? ' aria-current="true"' : ''}>${i + 1}</button>`).join('')}</div>
-  <section><h2>Round ${roundAt + 1} of ${t.rounds.length}</h2><div class="courts">${r.matches.map((m, i) => court(t, m, i)).join('')}</div>${sit.length ? `<p><b>Sitting out:</b> ${esc(sit.map(u => lines(t, u).join(' / ')).join(', '))}</p>` : ''}</section>
-  ${r.matches.every(m => m.status !== 'open') ? (left ? `<button class="go wide" data-act="next">${roundAt === t.rounds.length - 1 ? 'Go to unscored matches' : 'Go to the next open round'}</button>` : `<button class="go wide" data-act="tab" data-id="standings">See standings</button>`) : ''}`;
+  const last = t.rounds.length - 1; roundAt = Math.max(0, Math.min(roundAt, last));
+  const r = t.rounds[roundAt], sit = t.done ? [] : sitting(t, r), next = last + 2;
+  return `<div class="rounds" role="group" aria-label="Rounds">${t.rounds.map((q, i) => `<button id="rd-${i}" data-act="round" data-i="${i}" aria-label="Round ${i + 1}" class="${open(q.matches) ? '' : 'done'}"${i === roundAt ? ' aria-current="true"' : ''}>${i + 1}</button>`).join('')}</div>
+  <section><h2>Round ${roundAt + 1}</h2><div class="courts">${r.matches.map((m, i) => court(t, m, i)).join('')}</div>${sit.length && roundAt === last ? `<p><b>Sitting out:</b> ${esc(sit.map(u => lines(t, u).join(' / ')).join(', '))}</p>` : ''}</section>
+  ${t.done ? '' : roundAt < last ? `<button class="wide" data-act="round" data-i="${last}">Go to round ${last + 1}</button>`
+    : !open(r.matches) ? `<div class="savebar over"><button class="go wide" data-act="shuffle">Shuffle players for round ${next}</button></div>`
+    : `<section><button class="wide" data-act="shuffle">Shuffle players for round ${next}</button>${fresh(r) ? `<div class="row"><button class="grow" data-act="reshuffle">Shuffle round ${last + 1} again</button><button class="plain bad" data-act="undo-round">Remove round</button></div>` : ''}</section>`}`;
 }
 function court(t, m, i) {
   const s = tally(m.rows, t.score), done = m.status === 'done', off = m.status === 'excluded', set = rowWord(t.score) === 'Set';
   const side = (ids, v, w) => `<span class="side${done && w ? ' win' : ''}">${ids.map(u => lines(t, u).map(n => `<span>${esc(n)}</span>`).join('') + (isOut(t, u) && !done ? '<small>(withdrew)</small>' : '')).join('')}${done ? `<span class="num">${v}</span>` : ''}</span>`;
   const detail = done && (m.rows.length > 1 || t.score === 'sets') ? m.rows.map(r => `${+r.a || 0}-${+r.b || 0}${r.tb ? ' tiebreak' : ''}`).join(', ') : '';
-  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled style="opacity:1"' : ''}><span class="cap"><span>Court ${i + 1}</span>${done ? `<span>${detail || (set ? 'Games' : 'Points')}</span>` : off ? '<span>Not counted</span>' : '<span class="cta">Enter score</span>'}</span><span class="play">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}</span></button>`;
+  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled style="opacity:1"' : ''}><span class="cap"><span>Court ${i + 1}</span>${done ? `<span>${detail || (set ? 'Games' : 'Points')}</span>` : off ? '<span>Not counted</span>' : t.done ? '<span>No score</span>' : '<span class="cta">Enter score</span>'}</span><span class="play">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}</span></button>`;
 }
 function rankTable(t, rows) {
   const pts = t.score === 'pct' || t.score === 'points';
@@ -242,25 +243,26 @@ function standView(t) {
   const rows = table(t), left = allMatches(t).filter(m => m.status === 'open').length, played = rows.filter(r => r.played), win = played.filter(r => r.rank === 1);
   const uneven = played.length > 1 && new Set(rows.filter(r => !r.out).map(r => r.played)).size > 1;
   return `${t.done && win.length ? `<div class="champ"><h3>${win.length > 1 ? 'Shared win' : 'Winner'}</h3><p class="big">${esc(win.map(r => r.name).join(' and '))}</p><p>${SCORES[t.score][0]}: ${valueText(t, win[0])}</p></div>` : ''}
-  <section><h2>${t.done ? 'Final standings' : 'Standings'}</h2><p class="soft">${SCORES[t.score][1]}.${t.done ? '' : left ? ` ${many(left, 'match')} still to score.` : ' All matches are in.'}</p>${rankTable(t, rows)}</section>
+  <section><h2>${t.done ? 'Final results' : 'Standings'}</h2><p class="soft">${SCORES[t.score][1]}.${t.done ? '' : left ? ` ${many(left, 'match')} still to score.` : ' All matches are in.'}</p>${rankTable(t, rows)}</section>
   ${uneven && t.score !== 'pct' ? `<p class="note">Some have played more matches than others, which helps them in a total.${t.score === 'points' ? ' You can switch to points % difference in Options.' : ''}</p>` : ''}
   ${isTeams(t) ? `<section><h2>Players</h2>${rankTable(t, table(t, false).map(r => ({ ...r, name: `${r.name} (${t.teams.find(x => x.id === r.team)?.name ?? ''})` })))}</section>` : ''}
-  <div class="row"><button data-act="share">Share results</button>${t.done ? '<button data-act="reopen">Reopen to edit</button>' : `<button class="go" data-act="finish"${played.length ? '' : ' disabled'}>Finish tournament</button>`}</div>`;
+  <div class="row"><button data-act="share">Share results</button>${t.done ? '<button class="plain bad" data-act="delete">Delete</button>' : `<button class="go" data-act="finish"${played.length ? '' : ' disabled'}>Finish tournament</button>`}</div>`;
 }
 function playersView(t) {
   const act = p => (t.done ? '' : p.out ? `<button class="plain" data-act="rejoin" data-id="${esc(p.id)}">Rejoin</button>` : `<button class="plain bad" data-act="withdraw" data-id="${esc(p.id)}" aria-label="Withdraw ${esc(p.name)}">Withdraw</button>`);
   const li = p => `<li><span class="nm">${esc(p.name)}${p.out ? ' <span class="soft">(withdrew)</span>' : ''}</span>${act(p)}</li>`;
-  return `${t.done ? '' : `<section><h2>Add a player</h2>${comboBox('late', 'Type a player’s name')}</section>`}
+  return `<section><h2>Players</h2>${countLine(t.players.filter(p => !p.out).length)}${comboBox('late', 'Type a player’s name')}<p class="soft small">New players join at the next shuffle.</p></section>
   ${isTeams(t) ? t.teams.map(x => { const l = t.players.filter(p => p.team === x.id); return `<section class="team"><h2>${esc(x.name)} <span class="soft">${l.length}</span></h2><ul class="list">${l.map(li).join('')}</ul></section>`; }).join('')
     : isPairs(t) ? `<section><h2>Pairs</h2><ul class="list">${t.pairs.map(p => `<li><span class="nm">${esc(lines(t, p.id).join(' / '))}${isOut(t, p.id) ? ' <span class="soft">(withdrew)</span>' : ''}</span>${t.done ? '' : isOut(t, p.id) ? `<button class="plain" data-act="pair-in" data-id="${esc(p.id)}">Rejoin</button>` : `<button class="plain bad" data-act="pair-out" data-id="${esc(p.id)}">Withdraw</button>`}</li>`).join('')}</ul></section>${lonely(t).length ? `<section><h2>Without a partner</h2><ul class="list">${lonely(t).map(li).join('')}</ul></section>` : ''}`
-    : `<section><h2>Players <span class="soft">${t.players.filter(p => !p.out).length}</span></h2><ul class="list">${t.players.map(li).join('')}</ul></section>`}`;
+    : `<section><ul class="list">${t.players.map(li).join('')}</ul></section>`}`;
 }
 function optionsView(t) {
   const any = allMatches(t).some(m => m.status === 'done'), fam = s => (s === 'games' || s === 'sets' ? 1 : 2), q = repeats(allMatches(t).filter(m => m.status !== 'excluded'));
-  const times = n => (n <= 1 ? 'never' : n === 2 ? 'at most twice' : `up to ${n} times`);
+  const times = n => (n === 2 ? 'at most twice' : `up to ${n} times`);
   return `<section><h2>Details</h2><div class="opts"><label>Name<input id="o-name" data-o="name" value="${esc(t.name)}" maxlength="60"></label><label>Date<input id="o-date" data-o="date" type="date" value="${esc(t.date)}"></label></div></section>
   <fieldset><legend><h2>How the winner is decided</h2></legend><div class="opts">${Object.entries(SCORES).map(([k, s]) => opt('o-score', k, t.score, s[0], s[1], t.done || (any && fam(k) !== fam(t.score)))).join('')}</div>${any ? '<p class="soft small">Set scores can’t be converted to points once scores are in.</p>' : ''}</fieldset>
-  <section><h2>Match-ups</h2><p>${isPairs(t) || t.format === 'singles' ? `The same opponents ${q.opp <= 1 ? 'never meet twice' : 'meet ' + times(q.opp)}.` : `The same partners ${q.part <= 1 ? 'never play together twice' : 'play together ' + times(q.part)}. The same opponents meet ${q.opp <= 1 ? 'only once' : times(q.opp)}.`}</p>${t.done ? '' : '<button data-act="rebuild">Change rounds, courts or match-ups</button>'}</section>
+  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('ev-courts', 'courts', t.courts)}</div><p class="soft small">Used from the next shuffle.</p></section>
+  <section><h2>Match-ups so far</h2><p>${isPairs(t) || t.format === 'singles' ? `The same opponents ${q.opp <= 1 ? 'haven’t met twice' : 'have met ' + times(q.opp)}.` : `The same partners ${q.part <= 1 ? 'haven’t played together twice' : 'have played together ' + times(q.part)}. The same opponents ${q.opp <= 1 ? 'haven’t met twice' : 'have met ' + times(q.opp)}.`}</p></section>
   <section><h2>Ties</h2><p class="soft">${isPairs(t) || t.format === 'singles' ? 'Two level on score: the winner of their own match goes first.' : 'Two level on score: whoever did better when they faced each other goes first.'} Then ${t.score === 'pct' ? 'total points' : '% difference'} decides. If still level, they share the place.</p></section>
   <button class="bad" data-act="delete">Delete tournament</button>`;
 }
@@ -306,16 +308,6 @@ function openSwap(m) {
   const locked = new Set(r.matches.filter(x => x.status !== 'open').flatMap(x => [...x.a, ...x.b]));
   show({ m, html: () => `<h2 id="sheet-title">Change players</h2><p class="soft">Anyone already on another court in this round trades places.</p>${['a', 'b'].map(k => `<fieldset><legend>${k === 'a' ? 'Left side' : 'Right side'}</legend>${m[k].map((u, i) => `<select id="sw-${k}-${i}" data-swap="${k}" data-i="${i}" aria-label="${k === 'a' ? 'Left' : 'Right'} side, position ${i + 1}">${all.filter(v => !locked.has(v)).map(v => `<option value="${esc(v)}"${v === u ? ' selected' : ''}>${esc(lines(t, v).join(' / '))} (${where(v)})</option>`).join('')}</select>`).join('')}</fieldset>`).join('')}<button class="go wide" data-act="shut">Done</button>` });
 }
-/* rebuilding unplayed rounds */
-function openRebuild() {
-  const t = ev(), low = lastScored(t) + 1, why = enough(t);
-  if (why) return toast(why + (isPairs(t) ? '' : ' Then update the match-ups.'));
-  const s = { from: low, left: Math.max(1, t.rounds.length - low), courts: t.courts };
-  s.html = () => `<h2 id="sheet-title">Update match-ups</h2>${low < t.rounds.length ? `<label>Start from<select id="rb-from" data-rb="from">${t.rounds.map((r, i) => (i < low ? '' : `<option value="${i}"${i === s.from ? ' selected' : ''}>Round ${i + 1}</option>`)).join('')}</select></label><p class="soft">Earlier rounds stay as they are. If a round is already on court, start from the one after it.</p>` : '<p class="soft">Every round has scores, so this adds new rounds at the end.</p>'}
-    <div class="row"><b class="grow">Rounds to play</b>${stepper('rb-left', 'rounds', s.left)}</div><div class="row"><b class="grow">Courts</b>${stepper('rb-courts', 'courts', s.courts)}</div>
-    <button class="go wide" data-act="do-rebuild">Update match-ups</button><button class="plain" data-act="shut">Cancel</button>`;
-  show(s);
-}
 function openPair() {
   const t = ev(), w = lonely(t), s = { a: w[0].id, b: w[1].id };
   const sel = k => `<select id="pp-${k}" data-pp="${k}" aria-label="Partner ${k === 'a' ? 1 : 2}">${w.map(p => `<option value="${esc(p.id)}"${p.id === s[k] ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
@@ -325,6 +317,34 @@ function openPair() {
 function openRename(id) {
   const p = db.roster.find(x => x.id === id);
   show({ id, html: () => `<h2 id="sheet-title">Edit player</h2><form data-form="rename" style="padding:0"><input id="rename" aria-label="Player name" value="${esc(p.name)}" maxlength="40" autocomplete="off"><div class="row" style="margin-top:16px"><button class="go">Save name</button><button type="button" data-act="shut">Cancel</button><button type="button" class="plain bad" data-act="unroster" data-id="${esc(id)}">Remove player</button></div></form>` });
+}
+
+/* ---------- shuffling ---------- */
+/* The set-up form's options, taken back from a tournament, so round 1 can be undone. */
+function toSetup(t) {
+  const inn = t.players.filter(p => !p.out), order = t.pairs.filter(p => !isOut(t, p.id)).flatMap(p => [p.a, p.b]);
+  return { ...blank(), name: t.name, date: t.date, format: t.format, partners: t.partners, rank: t.rank, score: t.score, courts: t.courts,
+    sel: [...order, ...inn.map(p => p.id).filter(id => !order.includes(id))], teams: t.teams.length > 1 ? t.teams : blank().teams, teamOf: isTeams(t) ? teamMap(t) : {}, known: inn.map(({ id, name }) => ({ id, name })) };
+}
+let shuffling = false;
+function shuffleRound(t, again) {
+  const why = enough(t); if (why) return toast(why);
+  if (shuffling) return; shuffling = true; toast('Shuffling…');
+  setTimeout(() => {
+    shuffling = false;
+    const old = again ? t.rounds.pop() : null, last = t.rounds.at(-1);
+    const history = allMatches(t).filter(m => m.status !== 'excluded').map(({ a, b }) => ({ a, b }));
+    const o = { units: units(t), size: sizeOf(t), teamOf: teamMap(t), courts: t.courts, history, sat: last ? sitting(t, last) : [] };
+    const key = x => JSON.stringify([o.units, o.teamOf, o.courts, x]);
+    /* Rounds already thought out are used only while nothing they relied on has changed. */
+    const bare = l => l.map(({ a, b }) => ({ a, b })), was = old ? [...history, ...bare(old.matches)] : history;
+    const x = nextRound(o, t.plan?.key === key(was) ? [...t.plan.queue, ...(old ? [{ matches: bare(old.matches) }] : [])] : [], old);
+    const matches = x.round.matches.map(m => ({ id: uid(), a: m.a, b: m.b, rows: [], status: 'open' }));
+    t.rounds.push({ id: uid(), matches });
+    t.plan = { key: key([...history, ...bare(matches)]), queue: x.queue };
+    delete t.setup; save(t); go('event', t.id);
+    toast(old && JSON.stringify(names(old)) === JSON.stringify(names(x.round)) ? 'These are already the freshest match-ups.' : `Round ${t.rounds.length} is ready.`);
+  }, 30);
 }
 
 /* ---------- backup and sharing ---------- */
@@ -341,7 +361,7 @@ function restore(text) {
   let d; try { d = check(JSON.parse(text)); } catch (e) { sheet.err = e instanceof SyntaxError ? 'That isn’t a backup from this app.' : e.message + '.'; return draw(); }
   let add = 0, upd = 0;
   for (const p of d.roster) if (!db.roster.some(q => q.id === p.id || like(q.name, p.name))) db.roster.push({ id: p.id, name: p.name });
-  for (const t of d.events) { const i = db.events.findIndex(x => x.id === t.id); if (i < 0) { db.events.push(t); add++; } else if ((t.updated || 0) > (db.events[i].updated || 0)) { db.events[i] = t; upd++; } }
+  for (const t of d.events) { const i = db.events.findIndex(x => x.id === t.id); byRound(t); if (i < 0) { db.events.push(t); add++; } else if ((t.updated || 0) > (db.events[i].updated || 0)) { db.events[i] = t; upd++; } }
   save(); shut(); render(); toast(`Restored ${many(add, 'tournament')}${upd ? `, updated ${upd}` : ''}.`);
 }
 function resultText(t) {
@@ -351,7 +371,8 @@ function resultText(t) {
 function sample() {
   const N = ['Ana', 'Ben', 'Carla', 'Dev', 'Elena', 'Frank', 'Grace', 'Hugo'], d = blank();
   const t = { ...draftEvent(d), name: 'Sample: doubles social', format: 'doubles', partners: 'rotating', score: 'pct', teams: [], pairs: [], players: N.map(name => ({ id: uid(), name })) };
-  t.rounds = newRounds(schedule({ ...setup(t), rounds: 7 }));
+  t.byRound = true;
+  for (let i = 0, queue = []; i < 3; i++) { const x = nextRound({ units: units(t), size: 2, courts: 2, history: allMatches(t) }, queue); queue = x.queue; t.rounds.push({ id: uid(), matches: x.round.matches.map(m => ({ ...m, id: uid(), rows: [], status: 'open' })) }); }
   const S = [[21, 15], [18, 21], [21, 12], [21, 19], [16, 21]];
   t.rounds.slice(0, 3).flatMap(r => r.matches).slice(0, 5).forEach((m, i) => { m.rows = [{ a: S[i][0], b: S[i][1] }]; m.status = 'done'; });
   db.events.push(t); save(t); go('event', t.id);
@@ -361,11 +382,11 @@ function sample() {
 /* Add someone to a saved tournament, started or not. False if they're already in. */
 function enrol(t, p) {
   if (t.players.some(q => q.id === p.id || like(q.name, p.name))) return false;
-  if (!t.rounds.length) { t.setup.sel.push(p.id); t.setup.rounds = 0; applySetup(t, t.setup); }
+  if (!t.rounds.length) { t.setup.sel.push(p.id); applySetup(t, t.setup); }
   else {
     const n = { id: p.id, name: p.name }, count = x => t.players.filter(q => q.team === x.id && !q.out).length;
     if (isTeams(t)) n.team = [...t.teams].sort((a, b) => count(a) - count(b))[0].id;
-    t.players.push(n); if (!isPairs(t)) t.stale = true;
+    t.players.push(n);
   }
   save(t); return true;
 }
@@ -375,11 +396,10 @@ function join(t, p) {
   if (isTeams(t)) show({ html: () => `<h2 id="sheet-title">Team for ${esc(n.name)}</h2>${teamSelect(t, n, 'event').replace('width:46%', '')}<button class="go wide" data-act="shut">Done</button>` });
   else toast(`${n.name} added.`);
 }
-const tickedPlayers = () => sorted(db.roster).filter(p => ticked.has(p.id));
 const ACT = {
   home() { go('home'); }, list() { go('list'); }, settings() { go('settings'); },
-  roster() { find = ''; ticked.clear(); go('roster'); },
-  choose(d) { choose(d.w, +d.i); },
+  roster() { find = ''; go('roster'); },
+  choose(d) { fill(d.w, +d.i); },
   leave() {
     if (!edit) return go('home');
     const back = () => { const id = edit.id; edit = null; go('event', id); };
@@ -390,44 +410,37 @@ const ACT = {
   open(d) { combo.late.q = ''; go('event', d.id); }, sample, shut, yes() { sheet.yes(); },
   tab(d) { tab = d.id; if (tab === 'matches') roundAt = curRound(ev()); render(); scrollTo(0, 0); },
   round(d) { roundAt = +d.i; render(); },
-  next() { roundAt = curRound(ev()); render(); scrollTo(0, 0); },
   async install() { installer.prompt(); await installer.userChoice; installer = null; render(); },
   /* roster */
   rename(d) { openRename(d.id); },
-  unroster(d) { const p = db.roster.find(x => x.id === d.id); ask(`Remove ${p.name}?`, 'They come off your saved list. Past tournaments keep their results.', 'Remove', () => { db.roster = db.roster.filter(x => x !== p); if (db.draft) db.draft.sel = db.draft.sel.filter(x => x !== p.id); ticked.delete(p.id); save(); render(); }, 1); },
+  unroster(d) { const p = db.roster.find(x => x.id === d.id); ask(`Remove ${p.name}?`, 'They come off your saved list. Past tournaments keep their results.', 'Remove', () => { db.roster = db.roster.filter(x => x !== p); if (db.draft) db.draft.sel = db.draft.sel.filter(x => x !== p.id); save(); render(); }, 1); },
   /* set-up */
-  unpick(d) { const s = D(); s.sel = s.sel.filter(x => x !== d.id); s.rounds = 0; save(); render(); },
-  shuffle() { const d = D(); for (let i = d.sel.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [d.sel[i], d.sel[j]] = [d.sel[j], d.sel[i]]; } d.sel.forEach((id, i) => (d.teamOf[id] = d.teams[i % d.teams.length].id)); save(); render(); },
+  unpick(d) { const s = D(); s.sel = s.sel.filter(x => x !== d.id); save(); render(); },
+  random() { const d = D(); for (let i = d.sel.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [d.sel[i], d.sel[j]] = [d.sel[j], d.sel[i]]; } d.sel.forEach((id, i) => (d.teamOf[id] = d.teams[i % d.teams.length].id)); save(); render(); },
   step(x) {
     const by = +x.d, lim = (v, a, b) => Math.max(a, Math.min(b, v));
-    if (x.k.startsWith('rb-')) { const k = x.k.slice(3); sheet[k] = lim(sheet[k] + by, 1, 40); return draw(); }
+    if (x.k === 'ev-courts') { const t = ev(); t.courts = lim(t.courts + by, 1, 20); save(t); return render(); }
     const d = D();
-    if (x.k === 'courts') { d.courts = lim(d.courts + by, 1, 20); d.rounds = 0; }
-    if (x.k === 'rounds') d.rounds = lim(planned(d, draftEvent(d)) + by, 1, 40);
-    if (x.k === 'teams') { const n = lim(d.teams.length + by, 2, 8); while (d.teams.length < n) { const c = 'ABCDEFGH'[d.teams.length]; d.teams.push({ id: c, name: 'Team ' + c }); } d.teams.length = n; d.teamOf = {}; d.rounds = 0; }
+    if (x.k === 'courts') { d.courts = lim(d.courts + by, 1, 20); }
+    if (x.k === 'teams') { const n = lim(d.teams.length + by, 2, 8); while (d.teams.length < n) { const c = 'ABCDEFGH'[d.teams.length]; d.teams.push({ id: c, name: 'Team ' + c }); } d.teams.length = n; d.teamOf = {}; }
     save(); render();
   },
   discard() { ask('Clear this form?', 'Your saved players stay on the Players page.', 'Clear', () => { db.draft = blank(); save(); render(); scrollTo(0, 0); }, 1); },
   'save-event'() {
     const d = D(); let t = edit && db.events.find(x => x.id === edit.id);
     if (!t) db.events.push(t = {});
-    applySetup(t, d); if (edit) edit = null; else db.draft = null;
+    applySetup(t, d); t.byRound = true; if (edit) edit = null; else db.draft = null;
     save(t); try { navigator.storage?.persist?.().catch(() => {}); } catch {}
     go('event', t.id); toast('Tournament saved.');
   },
-  start() {
-    const t = ev(); if (enough(t)) return;
-    t.rounds = newRounds(schedule({ ...setup(t), rounds: planned(t.setup, t) })); delete t.setup; save(t); go('event', t.id);
+  shuffle() {
+    const t = ev(), n = t.rounds.length ? open(t.rounds.at(-1).matches) : 0;
+    n ? ask(`Shuffle for round ${t.rounds.length + 1}?`, `Round ${t.rounds.length} still has ${many(n, 'match')} without a score. You can go back and enter ${n === 1 ? 'it' : 'them'} later.`, 'Shuffle', () => shuffleRound(t)) : shuffleRound(t);
   },
-  /* adding from the Players page */
-  'add-ticked'() {
-    const l = db.events.filter(t => !t.done).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    show({ html: () => `<h2 id="sheet-title">Add ${many(ticked.size, 'player')} to</h2>${l.length ? `<ul class="list">${l.map(t => `<li><button class="t" data-act="add-to" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${esc(progress(t))}</span></button></li>`).join('')}</ul>` : ''}<button class="${l.length ? '' : 'go '}wide" data-act="add-to-new">${db.draft?.sel.length || db.draft?.name ? 'The new tournament you’re setting up' : 'A new tournament'}</button><button class="plain" data-act="shut">Cancel</button>` });
-  },
-  'add-to'(d) { const t = db.events.find(x => x.id === d.id), n = tickedPlayers().filter(p => enrol(t, p)).length; ticked.clear(); shut(); go('event', t.id); if (t.rounds.length) { tab = 'players'; render(); } toast(n ? `${many(n, 'player')} added.` : 'They were already in this tournament.'); },
-  'add-to-new'() { const l = tickedPlayers(); ticked.clear(); shut(); ACT.new(); for (const p of l) if (!D().sel.includes(p.id)) D().sel.push(p.id); D().rounds = 0; save(); render(); },
+  reshuffle() { shuffleRound(ev(), true); },
+  'undo-round'() { const t = ev(); ask(`Remove round ${t.rounds.length}?`, 'It has no scores yet. You can shuffle again whenever you’re ready.', 'Remove', () => { t.rounds.pop(); delete t.plan; if (!t.rounds.length) applySetup(t, toSetup(t)); save(t); go('event', t.id); }); },
   /* tournament */
-  match(d) { openMatch(d.id); }, rebuild: openRebuild, 'pair-up': openPair,
+  match(d) { openMatch(d.id); }, 'pair-up': openPair,
   bump(d) { const r = sheet.rows[+d.i]; r[d.k] = Math.max(0, Math.min(999, (+r[d.k] || 0) + +d.d)); $(`s-${d.i}-${d.k}`).value = r[d.k]; },
   'add-row'() { sheet.rows.push({ a: '', b: '' }); draw(); }, 'add-tb'() { sheet.rows.push({ a: '', b: '', tb: true }); draw(); },
   'del-row'(d) { sheet.rows.splice(+d.i, 1); draw(); },
@@ -440,19 +453,12 @@ const ACT = {
   clear() { Object.assign(sheet.m, { rows: [], status: 'open' }); save(ev()); shut(); render(); },
   exclude() { Object.assign(sheet.m, { rows: [], status: 'excluded' }); save(ev()); shut(); render(); toast('This match won’t count.'); },
   swap() { openSwap(sheet.m); },
-  'do-rebuild'() {
-    const t = ev(), s = sheet, keep = t.rounds.slice(0, s.from);
-    t.courts = s.courts;
-    t.rounds = [...keep, ...newRounds(schedule({ ...setup(t), rounds: s.left, history: keep.flatMap(r => r.matches).filter(m => m.status !== 'excluded') }))];
-    t.stale = false; save(t); shut(); tab = 'matches'; roundAt = s.from; render(); scrollTo(0, 0); toast('Match-ups updated.');
-  },
-  'do-pair'() { const t = ev(), { a, b } = sheet; if (a === b) return toast('Choose two different players.'); t.pairs.push({ id: 'pair-' + uid(), a, b }); t.stale = true; save(t); shut(); render(); },
-  withdraw(d) { const t = ev(), p = person(t, d.id); ask(`Withdraw ${p.name}?`, 'Scores already entered still count. You’ll then update the remaining match-ups.', 'Withdraw', () => { p.out = true; t.stale = true; save(t); render(); }); },
-  rejoin(d) { const t = ev(); person(t, d.id).out = false; if (!isPairs(t)) t.stale = true; save(t); render(); },
-  'pair-out'(d) { const t = ev(); ask('Withdraw this pair?', 'Scores already entered still count. You’ll then update the remaining match-ups.', 'Withdraw', () => { const p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = true; t.stale = true; save(t); render(); }); },
-  'pair-in'(d) { const t = ev(), p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = false; t.stale = true; save(t); render(); },
-  finish() { const t = ev(), n = allMatches(t).filter(m => m.status === 'open').length; ask('Finish tournament?', (n ? `${many(n, 'match')} without a score won’t count. ` : '') + 'Scores are locked, and you can reopen it later.', 'Finish', () => { t.done = true; save(t); render(); scrollTo(0, 0); }); },
-  reopen() { const t = ev(); t.done = false; save(t); render(); },
+  'do-pair'() { const t = ev(), { a, b } = sheet; if (a === b) return toast('Choose two different players.'); t.pairs.push({ id: 'pair-' + uid(), a, b }); save(t); shut(); render(); },
+  withdraw(d) { const t = ev(), p = person(t, d.id); ask(`Withdraw ${p.name}?`, 'Scores already entered still count. They’re left out from the next shuffle.', 'Withdraw', () => { p.out = true; save(t); render(); }); },
+  rejoin(d) { const t = ev(); person(t, d.id).out = false; save(t); render(); },
+  'pair-out'(d) { const t = ev(); ask('Withdraw this pair?', 'Scores already entered still count. They’re left out from the next shuffle.', 'Withdraw', () => { const p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = true; save(t); render(); }); },
+  'pair-in'(d) { const t = ev(), p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = false; save(t); render(); },
+  finish() { const t = ev(), n = allMatches(t).filter(m => m.status === 'open').length; ask('Finish tournament?', (n ? `${many(n, 'match')} without a score won’t count. ` : '') + 'It moves to past tournaments, where results can’t be edited.', 'Finish', () => { t.done = true; save(t); render(); scrollTo(0, 0); }); },
   delete() { const t = ev(); ask(`Delete ${t.name}?`, 'All its scores go too. This can’t be undone.', 'Delete', () => { db.events = db.events.filter(x => x !== t); save(); go('list'); }, 1); },
   async share() { const x = resultText(ev()); if (!framed && navigator.share) { try { await navigator.share({ text: x }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(x, 'Results copied. Paste them into a message.'); },
   /* backup */
@@ -465,7 +471,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target.dataset.form;
-  if (combo[f]) return combo[f].q.trim() ? choose(f, combo[f].i) : $('add-' + f).focus();
+  if (combo[f]) return addTyped(f);
   const input = e.target.querySelector('input'), name = tidy(input.value);
   if (!name) return input.focus();
   if (f === 'rename') {
@@ -479,7 +485,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('input', e => {
   const x = e.target, d = x.dataset;
-  if (d.combo) { combo[d.combo].q = x.value; combo[d.combo].i = 0; openCombo(d.combo); }
+  if (d.combo) { combo[d.combo].q = x.value; combo[d.combo].i = -1; openCombo(d.combo); }
   if (x.id === 'roster-name') { find = x.value.trim(); $('roster-rows').innerHTML = rosterRows(); }
   if (d.s) { x.value = x.value.replace(/\D/g, ''); sheet.rows[+d.i][d.s] = x.value; }
   if (d.d && view === 'new' && x.tagName === 'INPUT') { D()[d.d] = x.value; save(); }
@@ -493,22 +499,21 @@ document.addEventListener('keydown', e => {
   const w = e.target.dataset?.combo; if (!w) return;
   const c = combo[w], n = choices(w).length;
   if (e.key === 'Escape') openCombo(w, false);
-  if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); c.i = (c.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; openCombo(w); }
-  if (e.key === 'Enter') { e.preventDefault(); if (c.q.trim() || c.i) choose(w, c.i); }
+  if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); c.i = e.key === 'ArrowDown' ? (c.i + 1) % n : (Math.max(c.i, 0) + n - 1) % n; openCombo(w); }
+  if (e.key === 'Enter') { e.preventDefault(); c.i >= 0 ? fill(w, c.i) : addTyped(w); }
 });
 document.addEventListener('change', e => {
   const x = e.target, d = x.dataset, t = ev();
   if (x.type === 'radio') {
     if (x.name === 'o-score') { t.score = x.value; save(t); }
-    else { D()[x.name] = x.value; if (x.name !== 'score') D().rounds = 0; save(); }
+    else { D()[x.name] = x.value; save(); }
     return render();
   }
-  if (d.tick) { x.checked ? ticked.add(d.tick) : ticked.delete(d.tick); return render(); }
-  if (d.tn) return render();
-  if (d.o) { const v = d.o === 'name' ? tidy(x.value) : x.value; if (v) t[d.o] = v; save(t); return render(); }
+  /* No redraw while leaving a text box: it would swallow the tap that caused it. */
+  if (d.tn) { const id = D().teams[+d.tn].id; document.querySelectorAll('select[data-team] option').forEach(o => { if (o.value === id) o.textContent = x.value; }); return; }
+  if (d.o) { const v = d.o === 'name' ? tidy(x.value) : x.value; if (v) t[d.o] = v; else x.value = t[d.o]; save(t); document.querySelector('header h1').textContent = t.name; document.querySelector('header p').textContent = `${nice(t.date)}. ${kind(t)}`; return; }
   if (d.slot) { const s = D().sel, i = +d.slot, j = s.indexOf(x.value); [s[i], s[j]] = [s[j], s[i]]; save(); return render(); }
-  if (d.team) { if (d.where === 'draft') { D().sel.forEach((id, i) => (D().teamOf[id] ||= D().teams[i % D().teams.length].id)); D().teamOf[d.team] = x.value; D().rounds = 0; save(); } else { person(t, d.team).team = x.value; t.stale = true; save(t); } return render(); }
-  if (d.rb) { const end = sheet.from + sheet.left; sheet.from = +x.value; sheet.left = Math.max(1, end - sheet.from); return draw(); }
+  if (d.team) { if (d.where === 'draft') { D().sel.forEach((id, i) => (D().teamOf[id] ||= D().teams[i % D().teams.length].id)); D().teamOf[d.team] = x.value; save(); } else { person(t, d.team).team = x.value; save(t); } return render(); }
   if (d.pp) sheet[d.pp] = x.value;
   if (d.swap) {
     const m = sheet.m, r = t.rounds.find(q => q.matches.includes(m)), old = m[d.swap][+d.i], nu = x.value;

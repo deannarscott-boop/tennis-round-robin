@@ -1,4 +1,4 @@
-# Tennis Round Robin
+# RSC Tennis Tournament
 
 An offline tournament tracker for club coaches. It works on phones, tablets, PCs and Macs from one copy.
 

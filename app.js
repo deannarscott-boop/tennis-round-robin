@@ -112,7 +112,7 @@ const opt = (name, val, cur, label, small, off) => `<label class="opt"${off ? ' 
 const stepper = (id, label, v) => `<div class="step" role="group" aria-label="${label}"><button type="button" id="${id}-less" data-act="step" data-k="${id}" data-d="-1" aria-label="Fewer ${label}">−</button><output class="num">${v}</output><button type="button" id="${id}-more" data-act="step" data-k="${id}" data-d="1" aria-label="More ${label}">+</button></div>`;
 
 /* ---------- home ---------- */
-const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><h1>RSC Tennis Tournament</h1><button class="go" data-act="new">Create new tournament</button></div><nav class="tabs" aria-label="Main"><button data-act="list">Tournaments</button><button data-act="roster">Players</button><button data-act="settings">Settings</button></nav>`;
+const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><img class="logo" src="logo.svg" width="139" height="70" alt="Rideau Sports Centre"><h1>RSC Tennis Tournament</h1><button class="go" data-act="new">Create new tournament</button></div><nav class="tabs" aria-label="Main"><button data-act="list">Tournaments</button><button data-act="roster">Players</button><button data-act="settings">Settings</button></nav>`;
 
 /* ---------- tournaments on this device ---------- */
 function progress(t) {

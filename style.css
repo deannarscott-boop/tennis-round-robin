@@ -41,8 +41,9 @@ fieldset{border:0;padding:0;margin:0}fieldset>*+*{margin-top:10px}
 .st{display:block;font-weight:600}.fact{width:124px;flex:none}.count{color:var(--soft)}.count b{color:var(--ink)}section>h2+.count{margin-top:4px}
 /* home: a court from above, the button on the net */
 .hero{position:relative;background:var(--court);color:#fff;min-height:calc(100dvh - 60px - var(--bot));display:grid;place-items:center;padding:calc(20px + var(--top)) var(--gr) 24px var(--gl);overflow:hidden}
-.hero svg{position:absolute;inset:calc(84px + var(--top)) 24px 28px;margin-inline:auto;width:calc(100% - 48px);max-width:520px;height:calc(100% - 112px - var(--top));fill:none;stroke:#fff;overflow:visible}.hero path{stroke-width:3px;vector-effect:non-scaling-stroke;opacity:.55}.hero .net{stroke-width:5px;opacity:1}
-.hero h1{position:absolute;top:calc(24px + var(--top));left:0;right:0;text-align:center}.hero button{position:relative;top:calc(28px + var(--top)/2);min-height:72px;padding:12px 28px;font-size:20px;border-radius:36px;font-weight:800}
+.hero .logo{position:absolute;top:calc(20px + var(--top));left:50%;transform:translateX(-50%)}
+.hero svg{position:absolute;inset:calc(152px + var(--top)) 24px 28px;margin-inline:auto;width:calc(100% - 48px);max-width:520px;height:calc(100% - 180px - var(--top));fill:none;stroke:#fff;overflow:visible}.hero path{stroke-width:3px;vector-effect:non-scaling-stroke;opacity:.55}.hero .net{stroke-width:5px;opacity:1}
+.hero h1{position:absolute;top:calc(104px + var(--top));left:0;right:0;text-align:center}.hero button{position:relative;top:calc(62px + var(--top)/2);min-height:72px;padding:12px 28px;font-size:20px;border-radius:36px;font-weight:800}
 .savebar{position:fixed;inset:auto 0 0;z-index:3;background:var(--bg);border-top:1px solid var(--line);padding:10px var(--gr) calc(10px + var(--bot)) var(--gl)}.savebar button{display:block;max-width:560px;margin-inline:auto}
 main:has(.over){padding-bottom:calc(190px + var(--bot))}.savebar.over{bottom:calc(58px + var(--bot));padding-bottom:10px}
 main.form>*+*{margin-top:30px}.opts>*,.chips>*{margin:0}main.wrap.form{max-width:752px}header.bar:has(~.form) .wrap{max-width:720px}

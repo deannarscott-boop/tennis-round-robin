@@ -169,6 +169,7 @@ function rosterRows() {
     : `<p class="soft">${db.roster.length ? 'New player. Choose a level, then tap Add.' : 'No players yet. Anyone you add to a tournament is saved here too.'}</p>`;
 }
 const roster = () => top('Players', `No. of Players: ${db.roster.length}`, 'home') + `<main class="wrap">
+  <p class="note"><b>Everyone you’ve saved.</b> You can add any of them to any tournament. To see who’s in one tournament, open that tournament.</p>
   <form data-form="roster" class="combo"><input id="roster-name" aria-label="Find or add a player" placeholder="Find or add a player" autocomplete="off" maxlength="40" value="${esc(find)}">${levelSelect('lv-roster', '', 'aria-label="Level"')}<button class="go">Add</button></form>
   <section id="roster-rows">${rosterRows()}</section></main>`;
 
@@ -180,7 +181,7 @@ function choices(w) {
   const score = n => (n === q ? 0 : n.startsWith(q) ? 1 : n.split(' ').some(x => x.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9);
   return sorted(db.roster).filter(p => !inn.some(x => x.id === p.id || like(x.name, p.name))).map(p => ({ name: p.name, level: lv(p.level), s: score(p.name.toLowerCase()) })).filter(p => p.s < 9).sort((a, b) => a.s - b.s);
 }
-const comboBox = (w, label) => `<form data-form="${w}" class="combo"><input id="add-${w}" data-combo="${w}" role="combobox" aria-expanded="false" aria-controls="opts-${w}" aria-autocomplete="list" aria-label="${label}" placeholder="${label}" value="${esc(combo[w].q)}" autocomplete="off" autocapitalize="words" maxlength="40">${levelSelect('lv-' + w, combo[w].level, `data-lv="${w}" aria-label="Level"`)}<button class="go">Add</button><ul id="opts-${w}" role="listbox" aria-label="Saved players" hidden></ul></form>`;
+const comboBox = (w, label) => `<form data-form="${w}" class="combo"><input id="add-${w}" data-combo="${w}" role="combobox" aria-expanded="false" aria-controls="opts-${w}" aria-autocomplete="list" aria-label="${label}" placeholder="${label}" value="${esc(combo[w].q)}" autocomplete="off" autocapitalize="words" maxlength="40">${levelSelect('lv-' + w, combo[w].level, `data-lv="${w}" aria-label="Level"`)}<button class="go" id="go-${w}">Add</button><ul id="opts-${w}" role="listbox" aria-label="Saved players" hidden></ul></form>`;
 /* Typing or picking a saved player shows their level; it can be changed before adding. */
 function syncLevel(w) {
   const c = combo[w], p = db.roster.find(x => like(x.name, tidy(c.q)));
@@ -204,8 +205,10 @@ function addTyped(w) {
   if (!level) { toast(`Choose a level for ${name}, then tap Add.`); return $('lv-' + w).focus(); }
   const p = addRoster(name, level); if (p.level !== level) setLevel(p.id, level);
   Object.assign(c, { q: '', i: -1, level: '', auto: false });
-  if (w === 'late') return join(ev(), p);
-  D().sel.push(p.id); save(); render(); $('add-draft').focus();
+  if (w === 'late') join(ev(), p); else { D().sel.push(p.id); save(); render(); toast(`${p.name} added.`); }
+  /* Show them landing in the list. On a phone, leaving the box also puts the keyboard away. */
+  if (!dlg.open) $((matchMedia('(pointer:coarse)').matches ? 'go-' : 'add-') + w)?.focus({ preventScroll: true });
+  const b = document.querySelector(`main [data-id="${CSS.escape(p.id)}"]`); (b?.closest('li') || b)?.classList.add('new');
 }
 
 /* ---------- set-up ---------- */
@@ -288,14 +291,15 @@ function eventView() {
 function matches(t) {
   const last = t.rounds.length - 1; roundAt = Math.max(0, Math.min(roundAt, last));
   const r = t.rounds[roundAt], sit = t.done || roundAt < last ? [] : sitting(t, r), next = last + 2;
+  const end = `<button class="wide" data-act="finish"${allMatches(t).some(m => m.status === 'done') ? '' : ' disabled'}>Finish tournament</button>`;
   const levels = [...LEVELS, ''].filter(l => r.matches.some(m => lv(m.level) === l) || sit.some(u => levelOf(t, u) === l)), plain = levels.length === 1 && !levels[0];
   return `<section><div class="round-head${t.rounds.length > 3 ? ' many' : ''}"><h2>Round ${roundAt + 1}</h2><div class="rounds" role="group" aria-label="Rounds">${t.rounds.map((q, i) => `<button id="rd-${i}" data-act="round" data-i="${i}" aria-label="Round ${i + 1}" class="${open(q.matches) ? '' : 'done'}"${i === roundAt ? ' aria-current="true"' : ''}>${i + 1}</button>`).join('')}</div></div>
   <div class="lvls">${levels.map(l => { const ms = r.matches.filter(m => lv(m.level) === l), out = sit.filter(u => levelOf(t, u) === l);
     return `<div class="lvl">${plain ? '' : `<h3>${lname(l)}</h3>`}${ms.length ? `<div class="courts">${ms.map(m => court(t, m, r.matches.indexOf(m))).join('')}</div>` : ''}${out.length ? `<p class="sit"><b>Sitting out:</b> ${esc(out.map(u => lines(t, u).join(' / ')).join(', '))}</p>` : ''}</div>`; }).join('')}</div></section>
   ${!t.done && roundAt === last ? shortLevels(t) : ''}
   ${t.done ? '' : roundAt < last ? `<button class="wide" data-act="round" data-i="${last}">Go to round ${last + 1}</button>`
-    : !open(r.matches) ? `<div class="savebar over"><button class="go wide" data-act="shuffle">Shuffle players for round ${next}</button></div>`
-    : `<section><button class="wide" data-act="shuffle">Shuffle players for round ${next}</button>${fresh(r) ? `<div class="row"><button class="grow" data-act="reshuffle">Shuffle round ${last + 1} again</button><button class="plain bad" data-act="undo-round">Remove round</button></div>` : ''}</section>`}`;
+    : !open(r.matches) ? `<div class="savebar over"><button class="go wide" data-act="shuffle">Shuffle players for round ${next}</button>${end}</div>`
+    : `<section><button class="wide" data-act="shuffle">Shuffle players for round ${next}</button>${fresh(r) ? `<div class="row"><button class="grow" data-act="reshuffle">Shuffle round ${last + 1} again</button><button class="plain bad" data-act="undo-round">Remove round</button></div>` : ''}${end}</section>`}`;
 }
 function court(t, m, i) {
   const s = tally(m.rows, t.score), done = m.status === 'done', off = m.status === 'excluded', set = rowWord(t.score) === 'Set';
@@ -546,7 +550,7 @@ const ACT = {
   rejoin(d) { const t = ev(); person(t, d.id).out = false; save(t); render(); },
   'pair-out'(d) { const t = ev(); ask('Withdraw this pair?', 'Scores already entered still count. They’re left out from the next shuffle.', 'Withdraw', () => { const p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = true; save(t); render(); }); },
   'pair-in'(d) { const t = ev(), p = t.pairs.find(x => x.id === d.id); person(t, p.a).out = person(t, p.b).out = p.out = false; save(t); render(); },
-  finish() { const t = ev(), n = allMatches(t).filter(m => m.status === 'open').length; ask('Finish tournament?', (n ? `${many(n, 'match')} without a score won’t count. ` : '') + 'It moves to past tournaments, where results can’t be edited.', 'Finish', () => { t.done = true; save(t); render(); scrollTo(0, 0); }); },
+  finish() { const t = ev(), n = allMatches(t).filter(m => m.status === 'open').length; ask('Finish tournament?', (n ? `${many(n, 'match')} without a score won’t count. ` : '') + 'It moves to past tournaments, where results can’t be edited.', 'Finish', () => { t.done = true; tab = 'standings'; save(t); render(); scrollTo(0, 0); }); },
   delete() { const t = ev(); ask(`Delete ${t.name}?`, 'All its scores go too. This can’t be undone.', 'Delete', () => { db.events = db.events.filter(x => x !== t); save(); go('list'); }, 1); },
   async share() { const x = resultText(ev()); if (!framed && navigator.share) { try { await navigator.share({ text: x }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(x, 'Results copied. Paste them into a message.'); },
   /* backup */
@@ -581,7 +585,9 @@ document.addEventListener('input', e => {
   if (d.d && view === 'new' && x.tagName === 'INPUT') { D()[d.d] = x.value; save(); }
   if (d.tn) { D().teams[+d.tn].name = x.value; save(); }
 });
-document.addEventListener('focusin', e => { if (e.target.dataset?.s) e.target.select(); if (e.target.dataset?.combo) openCombo(e.target.dataset.combo); });
+document.addEventListener('focusin', e => { if (e.target.dataset?.s) e.target.select(); });
+/* The list opens on a tap, typing or the arrow keys. Focus alone must not open it: it would cover who was just added. */
+document.addEventListener('click', e => { if (e.target.dataset?.combo) openCombo(e.target.dataset.combo); });
 document.addEventListener('focusout', e => { if (e.target.dataset?.combo) openCombo(e.target.dataset.combo, false); });
 /* Tapping a suggestion must not close the list before the tap lands. */
 document.addEventListener('mousedown', e => { if (e.target.closest('[role=listbox]')) e.preventDefault(); });

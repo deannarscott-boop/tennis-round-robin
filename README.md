@@ -20,6 +20,10 @@ After that it needs no signal. On iPhone, install first and enter players afterw
 
 Players and scores stay on the device that entered them. Use Back up and Restore in Settings to keep a copy or move to another device. Clearing browser data or removing the app deletes them.
 
+## Levels
+
+Each player has a level: Novice, Intermediate, High Intermediate or Advanced. A shuffle only matches players of the same level, shares the courts between levels, and each level has its own standings. Team tournaments also add every level into one team score.
+
 ## Changing the app
 
 - `engine.js` makes the match-ups and standings. `app.js` is the screens. `sw.js` handles offline use.

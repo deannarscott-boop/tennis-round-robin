@@ -107,12 +107,20 @@ const installed = matchMedia('(display-mode: standalone)').matches || navigator.
 function go(v, id) { view = v; if (id) { evId = id; tab = ev().done ? 'standings' : 'matches'; roundAt = curRound(ev()); } render(); scrollTo(0, 0); }
 
 const small = (act, label = 'Edit') => `<button class="mini" data-act="${act}">${label}</button>`;
-const top = (title, sub, back, extra = '') => `<header class="bar"><div class="wrap">${back ? `<button class="back" data-act="${back}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 6 10l7 7"/></svg></button>` : ''}<div class="grow"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${extra}</div></header>`;
+/* big: a page of its own, with a large title. Otherwise the title stays small above the round or results. */
+const top = (title, sub, back, extra = '', big = true) => `<header class="bar${big ? ' page' : ''}"><div class="wrap">${back ? `<button class="back" data-act="${back}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 6 10l7 7"/></svg></button>` : ''}<div class="grow"><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${extra}</div></header>`;
 const opt = (name, val, cur, label, small, off) => `<label class="opt"${off ? ' style="opacity:.45"' : ''}><input type="radio" name="${name}" id="${name}-${val}" value="${val}"${cur === val ? ' checked' : ''}${off ? ' disabled' : ''}>${label}${small ? `<small>${small}</small>` : ''}</label>`;
 const stepper = (id, label, v) => `<div class="step" role="group" aria-label="${label}"><button type="button" id="${id}-less" data-act="step" data-k="${id}" data-d="-1" aria-label="Fewer ${label}">−</button><output class="num">${v}</output><button type="button" id="${id}-more" data-act="step" data-k="${id}" data-d="1" aria-label="More ${label}">+</button></div>`;
 
 /* ---------- home ---------- */
-const home = () => `<div class="hero"><svg viewBox="0 0 36 78" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H36V78H0ZM4.5 0V78M31.5 0V78M4.5 18H31.5M4.5 60H31.5M18 18V60M18 0V1.5M18 78V76.5"/><path class="net" d="M-3 39H39"/></svg><img class="logo" src="logo.svg" width="139" height="70" alt="Rideau Sports Centre"><h1>RSC Tennis Tournament</h1><button class="go" data-act="new">Create new tournament</button></div><nav class="tabs" aria-label="Main"><button data-act="list">Tournaments</button><button data-act="roster">Players</button><button data-act="settings">Settings</button></nav>`;
+const home = () => `<div class="hero"><svg viewBox="0 330 390 454" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+  <path fill="#0c3454" d="M-3000 330H3390V1200H-3000Z"/><path fill="#134a71" d="M154 330H236L445 740H-55Z"/><path fill="#1b5f8f" d="M144 349H246L309 474H81Z"/>
+  <g fill="none" stroke="#fff"><path stroke-width="1.5" d="M154.2 330H235.8"/><path stroke-width="1.8" d="M157 349.1H233"/><path stroke-width="4" d="M109.1 474.5H280.9"/><path stroke-width="3" d="M195 349.1V474.5"/></g>
+  <path fill="#fff" d="M154 330H155.6L-46 740H-58ZM236 330H234.4L436 740H448ZM164 330H165.4L13 740H2ZM226 330H224.6L377 740H388Z"/><path fill="#fff" d="M-60 736H450V748H-60Z"/>
+  <path fill="#061a2a" fill-opacity=".72" d="M113 374H277V388H113Z"/><path fill="none" stroke="#fff" stroke-width="3" d="M113 374H277M113 371V391M277 371V391"/>
+  <ellipse class="shade" cx="292" cy="622" rx="46" ry="9" fill="#061a2a" fill-opacity=".6"/>
+  <g class="ball"><circle cx="292" cy="540" r="46" fill="#57c68b"/><path fill="none" stroke="#fff" stroke-width="5" d="M258 509C284 520 292 552 276 583M326 571C300 560 292 528 308 497"/></g></svg>
+  <img class="logo" src="logo.svg" width="104" height="52" alt="Rideau Sports Centre"><h1>Tennis <br>Tournament</h1><button class="go" data-act="new">Create new tournament</button></div><nav class="tabs home" aria-label="Main"><button data-act="list">Tournaments</button><button data-act="roster">Players</button><button data-act="settings">Settings</button></nav>`;
 
 /* ---------- tournaments on this device ---------- */
 function progress(t) {
@@ -122,8 +130,8 @@ function progress(t) {
 }
 function listView() {
   const evs = [...db.events].sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.updated || 0) - (a.updated || 0));
-  const group = (title, l) => (l.length ? `<section><h2>${title}</h2><ul class="list">${l.map(t => `<li><button class="t" data-act="open" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${kind(t)}</span><span class="small st">${esc(progress(t))}</span></button></li>`).join('')}</ul></section>` : '');
-  return top('Tournaments', '', 'home') + `<main class="wrap">${evs.length ? group('Current tournaments', evs.filter(t => !t.done)) + group('Past tournaments', evs.filter(t => t.done))
+  const group = (title, l, now) => (l.length ? `<section><h2>${title}</h2><ul class="events${now ? ' now' : ''}">${l.map(t => `<li><button class="t" data-act="open" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><span class="soft small">${esc(nice(t.date))}. ${kind(t)}</span><span class="small st">${esc(progress(t))}</span></button></li>`).join('')}</ul></section>` : '');
+  return top('Tournaments', '', 'home') + `<main class="wrap">${evs.length ? group('Current tournaments', evs.filter(t => !t.done), 1) + group('Past tournaments', evs.filter(t => t.done))
     : '<section><h2>No tournaments yet</h2><p class="soft">Tournaments you create on this device are listed here. Open a sample to see how scoring works.</p><div class="row"><button class="go" data-act="new">Create new tournament</button><button data-act="sample">Open a sample</button></div></section>'}</main>`;
 }
 
@@ -273,7 +281,7 @@ function eventView() {
   const tabs = t.done ? { standings: 'Results', matches: 'Matches' } : { matches: 'Matches', standings: 'Standings', players: 'Players' };
   if (!tabs[tab] && (t.done || tab !== 'options')) tab = 'standings';
   const wait = lonely(t);
-  return top(t.name, `${nice(t.date)}. ${kind(t)}`, tab === 'options' ? 'close-edit' : 'list', t.done || tab === 'options' ? '' : small('open-edit')) + `<nav class="tabs" aria-label="Tournament">${Object.entries(tabs).map(([k, v]) => `<button data-act="tab" data-id="${k}"${tab === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav><main class="wrap">
+  return top(t.name, `${nice(t.date)}. ${kind(t)}`, tab === 'options' ? 'close-edit' : 'list', t.done || tab === 'options' ? '' : small('open-edit'), false) + `<nav class="tabs" aria-label="Tournament">${Object.entries(tabs).map(([k, v]) => `<button data-act="tab" data-id="${k}"${tab === k ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav><main class="wrap">
   ${wait.length && !t.done && tab === 'players' ? `<section class="note"><p><b>${esc(wait.map(p => p.name).join(', '))}</b> ${wait.length > 1 ? 'have' : 'has'} no partner yet.</p>${pairable(t).length ? '<button data-act="pair-up">Choose partners</button>' : '<p>Add another player of the same level to make a pair.</p>'}</section>` : ''}
   ${{ matches, standings: standView, players: playersView, options: optionsView }[tab](t)}</main>`;
 }
@@ -281,9 +289,9 @@ function matches(t) {
   const last = t.rounds.length - 1; roundAt = Math.max(0, Math.min(roundAt, last));
   const r = t.rounds[roundAt], sit = t.done || roundAt < last ? [] : sitting(t, r), next = last + 2;
   const levels = [...LEVELS, ''].filter(l => r.matches.some(m => lv(m.level) === l) || sit.some(u => levelOf(t, u) === l)), plain = levels.length === 1 && !levels[0];
-  return `<div class="rounds" role="group" aria-label="Rounds">${t.rounds.map((q, i) => `<button id="rd-${i}" data-act="round" data-i="${i}" aria-label="Round ${i + 1}" class="${open(q.matches) ? '' : 'done'}"${i === roundAt ? ' aria-current="true"' : ''}>${i + 1}</button>`).join('')}</div>
-  <section><h2>Round ${roundAt + 1}</h2>${levels.map(l => { const ms = r.matches.filter(m => lv(m.level) === l), out = sit.filter(u => levelOf(t, u) === l);
-    return `<div class="lvl">${plain ? '' : `<h3>${lname(l)}</h3>`}${ms.length ? `<div class="courts">${ms.map(m => court(t, m, r.matches.indexOf(m))).join('')}</div>` : ''}${out.length ? `<p><b>Sitting out:</b> ${esc(out.map(u => lines(t, u).join(' / ')).join(', '))}</p>` : ''}</div>`; }).join('')}</section>
+  return `<section><div class="round-head${t.rounds.length > 3 ? ' many' : ''}"><h2>Round ${roundAt + 1}</h2><div class="rounds" role="group" aria-label="Rounds">${t.rounds.map((q, i) => `<button id="rd-${i}" data-act="round" data-i="${i}" aria-label="Round ${i + 1}" class="${open(q.matches) ? '' : 'done'}"${i === roundAt ? ' aria-current="true"' : ''}>${i + 1}</button>`).join('')}</div></div>
+  <div class="lvls">${levels.map(l => { const ms = r.matches.filter(m => lv(m.level) === l), out = sit.filter(u => levelOf(t, u) === l);
+    return `<div class="lvl">${plain ? '' : `<h3>${lname(l)}</h3>`}${ms.length ? `<div class="courts">${ms.map(m => court(t, m, r.matches.indexOf(m))).join('')}</div>` : ''}${out.length ? `<p class="sit"><b>Sitting out:</b> ${esc(out.map(u => lines(t, u).join(' / ')).join(', '))}</p>` : ''}</div>`; }).join('')}</div></section>
   ${!t.done && roundAt === last ? shortLevels(t) : ''}
   ${t.done ? '' : roundAt < last ? `<button class="wide" data-act="round" data-i="${last}">Go to round ${last + 1}</button>`
     : !open(r.matches) ? `<div class="savebar over"><button class="go wide" data-act="shuffle">Shuffle players for round ${next}</button></div>`
@@ -291,22 +299,27 @@ function matches(t) {
 }
 function court(t, m, i) {
   const s = tally(m.rows, t.score), done = m.status === 'done', off = m.status === 'excluded', set = rowWord(t.score) === 'Set';
-  const side = (ids, v, w) => `<span class="side${done && w ? ' win' : ''}">${ids.map(u => lines(t, u).map(n => `<span>${esc(n)}</span>`).join('') + (isOut(t, u) && !done ? '<small>(withdrew)</small>' : '')).join('')}${done ? `<span class="num">${v}</span>` : ''}</span>`;
+  const side = (ids, v, w) => `<span class="side${done && w ? ' win' : ''}"><span class="who">${ids.map(u => lines(t, u).map(esc).join('&nbsp;/ ') + (isOut(t, u) && !done ? ' <small>(withdrew)</small>' : '')).join('&nbsp;/ ')}</span>${done ? `<span class="num">${v}</span>` : ''}</span>`;
   const detail = done && (m.rows.length > 1 || t.score === 'sets') ? m.rows.map(r => `${+r.a || 0}-${+r.b || 0}${r.tb ? ' tiebreak' : ''}`).join(', ') : '';
-  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled style="opacity:1"' : ''}><span class="cap"><span>Court ${m.court || i + 1}</span>${done ? `<span>${detail || (set ? 'Games' : 'Points')}</span>` : off ? '<span>Not counted</span>' : t.done ? '<span>No score</span>' : '<span class="cta">Enter score</span>'}</span><span class="play">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}</span></button>`;
+  const foot = done ? detail : off ? 'Not counted' : t.done ? 'No score' : '';
+  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled' : ''}><span class="cap"><span>Court ${m.court || i + 1}</span>${done ? `<span class="unit">${t.score === 'sets' ? 'Sets' : set ? 'Games' : 'Points'}</span>` : ''}</span><span class="card">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}${foot ? `<span class="foot">${foot}</span>` : done ? '' : '<span class="cta">Enter score</span>'}</span></button>`;
 }
 function rankTable(t, rows) {
-  const pts = t.score === 'pct' || t.score === 'points';
-  return `<table><thead><tr><th><span aria-label="Rank">#</span></th><th>${isTeams(t) && rows[0]?.team === undefined ? 'Team' : isPairs(t) ? 'Pair' : 'Player'}</th><th>Played</th><th>${SCORES[t.score][2]}</th></tr></thead><tbody>${rows.map(r => `<tr class="${r.rank === 1 && r.played ? 'lead' : ''}"><td>${r.played ? r.rank : '–'}</td><td><b>${esc(r.name)}</b><small>${r.out ? 'Withdrew. ' : ''}${r.played ? `Won ${r.won}, lost ${r.lost}. ${pts ? `${r.f} points for, ${r.a} against` : `${r.f} for, ${r.a} against`}` : 'Not played yet'}${!r.played ? '' : r.shared ? '. Shared place' : r.by ? '. Ahead on ' + r.by : ''}</small></td><td>${r.played}</td><td class="main">${r.played ? valueText(t, r) : '–'}</td></tr>`).join('')}</tbody></table>`;
+  const pct = t.score === 'pct', pts = pct || t.score === 'points';
+  const line = r => (pct ? `Played ${r.played}. Won ${r.won}, lost ${r.lost}` : `Won ${r.won}, lost ${r.lost}. ${pts ? `${r.f} points for, ${r.a} against` : `${r.f} for, ${r.a} against`}`) + (r.shared ? '. Shared place' : r.by ? '. Ahead on ' + r.by : '');
+  return `<table><thead><tr><th><span aria-label="Rank">#</span></th><th>${isTeams(t) && rows[0]?.team === undefined ? 'Team' : isPairs(t) ? 'Pair' : 'Player'}</th><th>${pct ? 'Points' : 'Played'}</th><th>${SCORES[t.score][2]}</th></tr></thead><tbody>${rows.map(r => `<tr class="${r.rank === 1 && r.played ? 'lead' : ''}"><td>${r.played ? r.rank : '–'}</td><td><b>${esc(r.name)}</b><small>${r.out ? 'Withdrew. ' : ''}${r.played ? line(r) : 'Not played yet'}</small></td><td>${!pct ? r.played : r.played ? `<span aria-label="${r.f} for, ${r.a} against">${r.f}–${r.a}</span>` : '–'}</td><td class="main">${r.played ? valueText(t, r) : '–'}</td></tr>`).join('')}</tbody></table>`;
 }
+/* A winner's name fills the spotlight: its longest word sets the size, and longer names start smaller. */
+const nameSize = n => `--fit:${Math.min(16, Math.max(...n.split(' ').map(w => w.length)))};--most:${n.length > 28 ? 46 : n.length > 14 ? 64 : n.length > 8 ? 84 : 116}px`;
+const beam = i => `<svg class="beam" viewBox="0 0 390 232" preserveAspectRatio="none" aria-hidden="true"><path d="${i % 2 ? 'M226 0H270L344 232H48Z' : 'M120 0H164L348 232H46Z'}"/></svg><svg class="floor" viewBox="0 0 390 30" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="195" cy="30" rx="172" ry="28"/></svg>`;
 function standView(t) {
   const T = tables(t), team = isTeams(t), left = open(allMatches(t)), any = T.some(g => g.rows.some(r => r.played));
   const uneven = T.some(({ rows }) => { const l = rows.filter(r => !r.out); return rows.filter(r => r.played).length > 1 && new Set(l.map(r => r.played)).size > 1; });
   const cards = t.done ? T.map(g => ({ ...g, win: winners(g.rows) })).filter(g => g.win.length) : [];
   const withTeam = r => ({ ...r, name: `${r.name} (${t.teams.find(x => x.id === r.team)?.name ?? ''})` });
   const block = ({ level, rows }) => (level === null ? rankTable(t, rows) : `<div class="lvl"><h3>${lname(level)}</h3>${rankTable(t, rows)}</div>`);
-  return `${cards.map(g => `<div class="champ"><h3>${g.level === null ? '' : lname(g.level) + ' '}${g.win.length > 1 ? (g.level === null ? 'Shared win' : 'shared win') : g.level === null ? 'Winner' : 'winner'}</h3><p class="big">${esc(g.win.map(r => r.name).join(' and '))}</p><p>${SCORES[t.score][0]}: ${valueText(t, g.win[0])}</p></div>`).join('')}
-  <section><h2>${t.done ? 'Final results' : 'Standings'}</h2><p class="soft">${SCORES[t.score][1]}.${t.done ? '' : left ? ` ${many(left, 'match')} still to score.` : ' All matches are in.'}</p>${T.map(block).join('')}</section>
+  return `${cards.length ? `<div class="champs">${cards.map((g, i) => { const n = g.win.map(r => r.name).join(' and ').replaceAll(' / ', '\u00a0/ '); return `<div class="champ">${beam(i)}<h2>${g.level === null ? '' : lname(g.level) + ' '}${g.win.length > 1 ? (g.level === null ? 'Shared win' : 'shared win') : g.level === null ? 'Winner' : 'winner'}</h2><p class="big" style="${nameSize(n)}">${esc(n)}</p><p>${SCORES[t.score][0]}: <b>${valueText(t, g.win[0])}</b></p></div>`; }).join('')}</div>` : ''}
+  <section><h2 class="lead-title">${t.done ? 'Final results' : 'Standings'}</h2><p class="soft">${SCORES[t.score][1]}.${t.done ? '' : left ? ` ${many(left, 'match')} still to score.` : ' All matches are in.'}</p>${T.map(block).join('')}</section>
   ${uneven && t.score !== 'pct' ? `<p class="note">Some have played more matches than others, which helps them in a total.${t.score === 'points' && !t.done ? ' You can switch to points % difference with Edit.' : ''}</p>` : ''}
   ${team ? `<section><h2>Players</h2>${tables(t, false).map(g => block({ level: g.level, rows: g.rows.map(withTeam) })).join('')}</section>` : ''}
   <div class="row"><button data-act="share">Share results</button>${t.done ? '<button class="plain bad" data-act="delete">Delete</button>' : `<button class="go" data-act="finish"${any ? '' : ' disabled'}>Finish tournament</button>`}</div>`;

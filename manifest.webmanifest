@@ -1,2 +1,2 @@
-{"name":"RSC Tennis Tournament","short_name":"RSC Tennis","description":"Match-ups, scores and standings for club tournaments. Works offline.","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#134a71","theme_color":"#237a53",
+{"name":"RSC Tennis Tournament","short_name":"RSC Tennis","description":"Match-ups, scores and standings for club tournaments. Works offline.","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#061a2a","theme_color":"#061a2a",
 "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

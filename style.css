@@ -54,6 +54,7 @@ main.form>*+*{margin-top:30px}.opts>*,.chips>*{margin:0}main.wrap.form{max-width
 .nm small{display:block;font-size:14px}.unset{color:var(--bad);font-weight:600}.combo li small{margin-left:6px}
 .names{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px 16px}.names li{overflow-wrap:anywhere}.names small{display:block;font-size:14px}
 .facts{display:grid;grid-template-columns:1fr 1fr;border:2px solid var(--line);border-radius:10px}.facts div{padding:12px 14px}.facts div:nth-child(even){border-left:1px solid var(--line)}.facts div:nth-child(n+3){border-top:1px solid var(--line)}.facts span,.facts b{display:block}.facts b{line-height:1.25;margin-top:2px}
+.side-note{float:right;color:var(--soft);font-size:17px}
 .mini{flex:none;min-height:44px;padding:4px 16px;border:2px solid #ffffff80;border-radius:22px;background:none;color:#fff;font-size:15px}
 /* choices */
 .opts{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.opts.two{grid-template-columns:1fr 1fr}

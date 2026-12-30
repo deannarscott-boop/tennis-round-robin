@@ -178,23 +178,6 @@
     const c = {}; for (const u of units) if (teamOf[u] != null) c[teamOf[u]] = (c[teamOf[u]] || 0) + 1;
     return Math.max(0, Math.min(Math.floor(units.length / (2 * size)), units.length - Math.max(0, ...Object.values(c))));
   }
-  /* Split the courts between levels: each court goes to the level whose next players have
-     played least, then to whoever sat out last time. Returns courts per group. */
-  function shareCourts({ groups, size = 1, teamOf = {}, courts = 1, history = [], sat = [], rand = Math.random }) {
-    const per = 2 * size, plays = {};
-    for (const m of history) for (const u of [...m.a, ...m.b]) plays[u] = (plays[u] || 0) + 1;
-    const G = groups.map(g => ({ n: 0, cap: capacity({ units: g.units, size, teamOf }), line: g.units.map(u => (plays[u] || 0) - (sat.includes(u) ? 0.4 : 0)).sort((x, y) => x - y) }));
-    for (let k = 0; k < courts; k++) {
-      let best = null;
-      for (const g of G) if (g.n < g.cap) {
-        const next = g.line.slice(g.n * per, g.n * per + per), need = next.reduce((x, y) => x + y, 0) / per + rand() * 0.01;
-        if (!best || need < best.need) best = { g, need };
-      }
-      if (!best) break;
-      best.g.n++;
-    }
-    return G.map(g => g.n);
-  }
   /* A round without regard to court order or sides. */
   const names = r => r.matches.map(m => [[...m.a].sort().join('+'), [...m.b].sort().join('+')].sort().join(' v ')).sort();
 
@@ -269,6 +252,6 @@
     return out;
   }
 
-  const api = { schedule, nextRound, capacity, shareCourts, names, fullRounds, repeats, tally, standings, pctOf };
+  const api = { schedule, nextRound, capacity, names, fullRounds, repeats, tally, standings, pctOf };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

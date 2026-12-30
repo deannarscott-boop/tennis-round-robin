@@ -22,7 +22,7 @@ Players and scores stay on the device that entered them. Use Back up and Restore
 
 ## Levels
 
-Each player has a level: Novice, Intermediate, High Intermediate or Advanced. A shuffle only matches players of the same level, shares the courts between levels, and each level has its own standings. Team tournaments also add every level into one team score.
+Each player has a level: Novice, Intermediate, High Intermediate or Advanced. A shuffle only matches players of the same level, puts each level on its own courts (set in the tournament), and each level has its own standings. Team tournaments also add every level into one team score.
 
 ## Changing the app
 

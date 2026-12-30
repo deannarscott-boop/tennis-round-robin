@@ -1,5 +1,5 @@
 {
-const { nextRound, names, capacity, shareCourts, repeats, tally, standings } = Engine;
+const { nextRound, names, capacity, repeats, tally, standings } = Engine;
 const KEY = 'tennis-round-robin.v1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -41,7 +41,15 @@ function byRound(t) {
   if (!t.done) t.rounds.length = Math.min(t.rounds.length, t.rounds.reduce((x, r, i) => (r.matches.some(m => m.status !== 'open') ? i : x), -1) + 2);
   delete t.stale; t.byRound = true; return t;
 }
-db.events.forEach(byRound);
+/* Older versions had one court count for everyone. Split it between the levels playing. */
+function splitCourts(x, players) {
+  if (!x || x.courtsBy) return;
+  const l = [...new Set(players.map(p => lv(p.level)))], n = Math.max(1, Math.floor((x.courts || 2) / Math.max(1, l.length)));
+  x.courtsBy = Object.fromEntries(l.map(k => [k, n]));
+}
+const upgrade = t => { byRound(t); splitCourts(t, t.players); splitCourts(t.setup, t.players); };
+db.events.forEach(upgrade);
+if (db.draft) splitCourts(db.draft, db.draft.sel.map(id => db.roster.find(p => p.id === id)).filter(Boolean));
 function save(t) {
   if (t) t.updated = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(db)); canSave = true; }
@@ -65,6 +73,10 @@ const lonely = t => (isPairs(t) ? t.players.filter(p => !p.out && !t.pairs.some(
 const levelOf = (t, u) => { const p = t.pairs.find(x => x.id === u); return p ? LEVELS[Math.max(...[p.a, p.b].map(x => LEVELS.indexOf(person(t, x)?.level)))] || '' : lv(person(t, u)?.level); };
 const grouped = (l, f) => [...LEVELS, ''].map(level => ({ level, items: l.filter(x => f(x) === level) })).filter(g => g.items.length);
 const hasLevels = t => t.players.some(p => lv(p.level));
+/* Every level has its own courts, one unless the coach says otherwise. */
+const courtsFor = (x, level) => x.courtsBy?.[level] ?? 1;
+const playing = t => grouped(units(t), u => levelOf(t, u)).map(g => g.level);
+const totalCourts = t => playing(t).reduce((n, l) => n + courtsFor(t, l), 0);
 const teamMap = t => (isTeams(t) ? Object.fromEntries(t.players.map(p => [p.id, p.team])) : {});
 const allMatches = t => t.rounds.flatMap(r => r.matches);
 const open = l => l.filter(m => m.status === 'open').length;
@@ -189,13 +201,13 @@ function addTyped(w) {
 }
 
 /* ---------- set-up ---------- */
-const blank = () => ({ name: '', date: today(), format: 'singles', partners: 'rotating', rank: 'individual', score: 'games', courts: 2, sel: [], teams: [{ id: 'A', name: 'Team A' }, { id: 'B', name: 'Team B' }], teamOf: {}, rounds: 0 });
+const blank = () => ({ name: '', date: today(), format: 'singles', partners: 'rotating', rank: 'individual', score: 'games', courtsBy: {}, sel: [], teams: [{ id: 'A', name: 'Team A' }, { id: 'B', name: 'Team B' }], teamOf: {}, rounds: 0 });
 function draftEvent(d) {
   const seen = {}, team = l => { const n = seen[l] = (seen[l] ?? -1) + 1; return d.teams[(n + Math.max(0, LEVELS.indexOf(l))) % d.teams.length].id; };
   const players = d.sel.map(id => db.roster.find(p => p.id === id) || d.known?.find(p => p.id === id)).filter(Boolean).map(p => { const level = lv(p.level), auto = team(level); return { id: p.id, name: p.name, level, team: d.teams.some(t => t.id === d.teamOf[p.id]) ? d.teamOf[p.id] : auto }; });
   const pairs = [];
   if (d.format === 'doubles' && d.partners === 'fixed') for (const { items: l } of grouped(players, p => p.level)) for (let i = 0; i + 1 < l.length; i += 2) pairs.push({ id: 'pair-' + l[i].id, a: l[i].id, b: l[i + 1].id });
-  return { id: uid(), name: d.name, date: d.date, format: d.format, partners: d.partners, rank: d.rank, score: d.score, courts: d.courts, players, pairs, teams: d.format === 'singles' && d.rank === 'team' ? d.teams.map(x => ({ ...x })) : [], rounds: [] };
+  return { id: uid(), name: d.name, date: d.date, format: d.format, partners: d.partners, rank: d.rank, score: d.score, courtsBy: { ...d.courtsBy }, players, pairs, teams: d.format === 'singles' && d.rank === 'team' ? d.teams.map(x => ({ ...x })) : [], rounds: [] };
 }
 /* Players only meet others of their level, so each level needs enough of its own. */
 const levelGroups = t => grouped(units(t), u => levelOf(t, u)).map(({ level, items }) => ({ level, units: items, cap: capacity({ units: items, size: sizeOf(t), teamOf: teamMap(t) }) }));
@@ -220,19 +232,24 @@ function applySetup(t, d) {
 }
 function newEvent() {
   const d = D(), t = draftEvent(d);
-  const about = d.format === 'singles' ? (d.rank === 'team' ? 'Each player’s score counts for their team.' : 'Each player is ranked on their own.') : d.partners === 'fixed' ? 'Partners stay together, and each pair is ranked.' : 'Partners change each round, and each player is ranked.';
+  const about = d.format === 'singles' ? (d.rank === 'team' ? 'Each player’s score counts for their team.' : 'Each player is ranked on their own.') : d.partners === 'fixed' ? 'Partners stay together. Both get the full team score, and the pair is ranked.' : 'Partners change each round. Both partners get the full team score, and each player is ranked.';
   return top(edit ? 'Edit tournament' : 'New tournament', '', 'leave') + `<main class="wrap form">
   <section class="opts"><label>Tournament name<input id="d-name" data-d="name" value="${esc(d.name)}" placeholder="Saturday round robin" maxlength="60" autocomplete="off"></label><label>Date<input id="d-date" data-d="date" type="date" value="${esc(d.date)}"></label></section>
   <section><h2>Players</h2>${countLine(t.players.length)}${comboBox('draft', 'Type a player’s name')}
   ${t.players.length ? grouped(t.players, p => p.level).map(g => `<div class="lvl"><h3>${lname(g.level)} <span class="soft">${g.items.length}</span></h3><div class="chips">${g.items.map(p => `<button class="chip" data-act="unpick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">${esc(p.name)}<svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>`).join('')}</div></div>`).join('') : '<p class="soft small">You can also add players later.</p>'}${unsetNote(t.players)}</section>
+  ${courtsBox(t)}
   <fieldset><legend><h2>Format</h2></legend><div class="opts two">${opt('format', 'singles', d.format, 'Singles')}${opt('format', 'doubles', d.format, 'Doubles')}</div>
   <div class="opts two">${d.format === 'singles' ? opt('rank', 'individual', d.rank, 'Individuals') + opt('rank', 'team', d.rank, 'Teams') : opt('partners', 'rotating', d.partners, 'Rotating partners') + opt('partners', 'fixed', d.partners, 'Fixed partners')}</div><p class="soft small">${about}</p></fieldset>
   ${isPairs(t) && t.players.length ? `<section><div class="row"><h2 class="grow">Pairs</h2></div>${t.pairs.length ? `<ul class="list">${t.pairs.map((p, i) => `<li><span class="num" style="font-size:24px;width:24px">${i + 1}</span><div class="nm"><small class="soft">${lname(levelOf(t, p.id))}</small><div class="row no">${[p.a, p.b].map((u, k) => `<select id="slot-${2 * i + k}" data-slot="${esc(u)}" aria-label="Pair ${i + 1}, player ${k + 1}">${t.players.filter(q => q.level === person(t, u).level).map(q => `<option value="${esc(q.id)}"${q.id === u ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`).join('')}</div></div></li>`).join('')}</ul>` : ''}${t.pairs.length > 1 ? '<button data-act="random">Pick partners at random</button>' : ''}${lonely(t).length ? `<p class="note">${esc(lonely(t).map(p => p.name).join(', '))} ${lonely(t).length > 1 ? 'need partners' : 'needs a partner'} of the same level. You can add one later.</p>` : ''}</section>` : ''}
   ${isTeams(t) ? `<section><div class="row"><h2 class="grow">Teams</h2>${stepper('teams', 'teams', d.teams.length)}</div><div class="opts two">${d.teams.map((x, i) => `<input id="tn-${i}" data-tn="${i}" aria-label="Name of team ${i + 1}" value="${esc(x.name)}" maxlength="30">`).join('')}</div>${t.players.length ? `<ul class="list">${grouped(t.players, p => p.level).flatMap(g => g.items).map(p => `<li><span class="nm">${esc(p.name)}<small class="soft">${lname(p.level)}</small></span>${teamSelect(t, p, 'draft')}</li>`).join('')}</ul><button data-act="random">Pick teams at random</button>` : ''}${unevenTeams(t) ? '<p class="note">Teams are uneven, so the bigger team may play more. The app shows matches played for each team.' + (d.score === 'points' ? ' Points % difference is fairer here.' : '') + '</p>' : ''}</section>` : ''}
   <fieldset><legend><h2>Winner decided by</h2></legend><div class="opts two">${Object.entries(SCORES).map(([k, s]) => opt('score', k, d.score, s[0])).join('')}</div><p class="soft small">${SCORES[d.score][1]}.</p></fieldset>
-  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('courts', 'courts', d.courts)}</div><p class="soft small">Extra players sit out and get a court first in the next round.</p></section>
   ${edit ? '' : '<button class="plain bad" data-act="discard">Clear and start over</button>'}
   <div class="savebar"><button class="go wide" data-act="save-event">Save tournament</button></div></main>`;
+}
+function courtsBox(t) {
+  const G = levelGroups(t), n = totalCourts(t);
+  const row = (l, i) => { const g = G.find(x => x.level === l); return !l && !g ? '' : `<li><span class="nm">${lname(l)}<small class="soft">${!g ? 'No players' : `${many(t.players.filter(p => !p.out && lv(p.level) === l).length, 'player')}. ${g.cap ? `Can fill ${many(g.cap, 'court')}` : 'Not enough to play yet'}`}</small></span>${stepper('court-' + i, `${lname(l)} courts`, courtsFor(t, l))}</li>`; };
+  return `<section><h2>Courts</h2><p class="count">Courts in play: <b>${n}</b></p><ul class="list">${[...LEVELS, ''].map(row).join('')}</ul><p class="soft small">Each level plays on its own courts. Extra players sit out and go first in the next round.</p></section>`;
 }
 /* A saved tournament before its match-ups exist. */
 function readyView(t) {
@@ -240,8 +257,8 @@ function readyView(t) {
   const who = isPairs(t) ? [...t.pairs.map(p => p.id), ...wait.map(p => p.id)] : t.players.map(p => p.id);
   const tag = u => (isTeams(t) ? t.teams.find(x => x.id === person(t, u).team)?.name ?? '' : wait.some(p => p.id === u) ? 'Needs a partner' : '');
   return top(t.name, nice(t.date), 'list', small('edit')) + `<main class="wrap form">
-  <div class="facts">${fact('Format', kind(t))}${fact('Winner decided by', SCORES[t.score][0])}${fact('Courts', t.courts)}${fact('No. of Players', t.players.length)}</div>
-  <section><h2>${isPairs(t) ? 'Pairs' : 'Players'}</h2>${who.length ? grouped(who, u => levelOf(t, u)).map(g => `<div class="lvl"><h3>${lname(g.level)}${isPairs(t) ? '' : ` <span class="soft">${g.items.length}</span>`}</h3><ul class="names">${g.items.map(u => `<li>${esc(lines(t, u).join(' / '))}${tag(u) ? `<small class="soft">${esc(tag(u))}</small>` : ''}</li>`).join('')}</ul></div>`).join('') : '<p class="soft">None yet. Tap Edit to add them.</p>'}</section>
+  <div class="facts">${fact('Format', kind(t))}${fact('Winner decided by', SCORES[t.score][0])}${fact('Courts in play', totalCourts(t))}${fact('No. of Players', t.players.length)}</div>
+  <section><h2>${isPairs(t) ? 'Pairs' : 'Players'}</h2>${who.length ? grouped(who, u => levelOf(t, u)).map(g => `<div class="lvl"><h3>${lname(g.level)}${isPairs(t) ? '' : ` <span class="soft">${g.items.length}</span>`}<span class="side-note">${many(courtsFor(t, g.level), 'court')}</span></h3><ul class="names">${g.items.map(u => `<li>${esc(lines(t, u).join(' / '))}${tag(u) ? `<small class="soft">${esc(tag(u))}</small>` : ''}</li>`).join('')}</ul></div>`).join('') : '<p class="soft">None yet. Tap Edit to add them.</p>'}</section>
   ${unsetNote(t.players)}${need ? `<p class="note">${need}</p>` : shortLevels(t)}
   <button class="plain bad" data-act="delete">Delete tournament</button>
   <div class="savebar"><button class="go wide" data-act="shuffle"${need ? ' disabled' : ''}>Shuffle players for round 1</button></div></main>`;
@@ -276,7 +293,7 @@ function court(t, m, i) {
   const s = tally(m.rows, t.score), done = m.status === 'done', off = m.status === 'excluded', set = rowWord(t.score) === 'Set';
   const side = (ids, v, w) => `<span class="side${done && w ? ' win' : ''}">${ids.map(u => lines(t, u).map(n => `<span>${esc(n)}</span>`).join('') + (isOut(t, u) && !done ? '<small>(withdrew)</small>' : '')).join('')}${done ? `<span class="num">${v}</span>` : ''}</span>`;
   const detail = done && (m.rows.length > 1 || t.score === 'sets') ? m.rows.map(r => `${+r.a || 0}-${+r.b || 0}${r.tb ? ' tiebreak' : ''}`).join(', ') : '';
-  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled style="opacity:1"' : ''}><span class="cap"><span>Court ${i + 1}</span>${done ? `<span>${detail || (set ? 'Games' : 'Points')}</span>` : off ? '<span>Not counted</span>' : t.done ? '<span>No score</span>' : '<span class="cta">Enter score</span>'}</span><span class="play">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}</span></button>`;
+  return `<button class="court${off ? ' off' : ''}" id="m-${esc(m.id)}" data-act="match" data-id="${esc(m.id)}"${t.done ? ' disabled style="opacity:1"' : ''}><span class="cap"><span>Court ${m.court || i + 1}</span>${done ? `<span>${detail || (set ? 'Games' : 'Points')}</span>` : off ? '<span>Not counted</span>' : t.done ? '<span>No score</span>' : '<span class="cta">Enter score</span>'}</span><span class="play">${side(m.a, s.a, s.win > 0)}${side(m.b, s.b, s.win < 0)}</span></button>`;
 }
 function rankTable(t, rows) {
   const pts = t.score === 'pct' || t.score === 'points';
@@ -308,7 +325,7 @@ function optionsView(t) {
   const times = n => (n === 2 ? 'at most twice' : `up to ${n} times`);
   return `<section><h2>Details</h2><div class="opts"><label>Name<input id="o-name" data-o="name" value="${esc(t.name)}" maxlength="60"></label><label>Date<input id="o-date" data-o="date" type="date" value="${esc(t.date)}"></label></div></section>
   <fieldset><legend><h2>How the winner is decided</h2></legend><div class="opts">${Object.entries(SCORES).map(([k, s]) => opt('o-score', k, t.score, s[0], s[1], t.done || (any && fam(k) !== fam(t.score)))).join('')}</div>${any ? '<p class="soft small">Set scores can’t be converted to points once scores are in.</p>' : ''}</fieldset>
-  <section><div class="row"><h2 class="grow">Courts</h2>${stepper('ev-courts', 'courts', t.courts)}</div><p class="soft small">Used from the next shuffle.</p></section>
+  ${courtsBox(t)}
   <section><h2>Match-ups so far</h2><p>${isPairs(t) || t.format === 'singles' ? `The same opponents ${q.opp <= 1 ? 'haven’t met twice' : 'have met ' + times(q.opp)}.` : `The same partners ${q.part <= 1 ? 'haven’t played together twice' : 'have played together ' + times(q.part)}. The same opponents ${q.opp <= 1 ? 'haven’t met twice' : 'have met ' + times(q.opp)}.`}</p></section>
   <section><h2>Ties</h2><p class="soft">${isPairs(t) || t.format === 'singles' ? 'Two level on score: the winner of their own match goes first.' : 'Two level on score: whoever did better when they faced each other goes first.'} Then ${t.score === 'pct' ? 'total points' : '% difference'} decides. If still level, they share the place.</p></section>
   <button class="bad" data-act="delete">Delete tournament</button>`;
@@ -351,7 +368,7 @@ function openMatch(id) {
 /* swapping players by hand */
 function openSwap(m) {
   const t = ev(), r = t.rounds.find(x => x.matches.includes(m)), all = [...new Set([...units(t).filter(u => levelOf(t, u) === lv(m.level)), ...m.a, ...m.b])];
-  const where = u => { const i = r.matches.findIndex(x => x.a.includes(u) || x.b.includes(u)); return i < 0 ? 'sitting out' : 'court ' + (i + 1); };
+  const where = u => { const i = r.matches.findIndex(x => x.a.includes(u) || x.b.includes(u)); return i < 0 ? 'sitting out' : 'court ' + (r.matches[i].court || i + 1); };
   const locked = new Set(r.matches.filter(x => x.status !== 'open').flatMap(x => [...x.a, ...x.b]));
   show({ m, html: () => `<h2 id="sheet-title">Change players</h2><p class="soft">${hasLevels(t) ? `Showing ${lv(m.level) || 'players with no level'}. ` : ''}Anyone already on another court in this round trades places.</p>${['a', 'b'].map(k => `<fieldset><legend>${k === 'a' ? 'Left side' : 'Right side'}</legend>${m[k].map((u, i) => `<select id="sw-${k}-${i}" data-swap="${k}" data-i="${i}" aria-label="${k === 'a' ? 'Left' : 'Right'} side, position ${i + 1}">${all.filter(v => !locked.has(v)).map(v => `<option value="${esc(v)}"${v === u ? ' selected' : ''}>${esc(lines(t, v).join(' / '))} (${where(v)})</option>`).join('')}</select>`).join('')}</fieldset>`).join('')}<button class="go wide" data-act="shut">Done</button>` });
 }
@@ -372,22 +389,23 @@ function openRename(id) {
 /* The set-up form's options, taken back from a tournament, so round 1 can be undone. */
 function toSetup(t) {
   const inn = t.players.filter(p => !p.out), order = t.pairs.filter(p => !isOut(t, p.id)).flatMap(p => [p.a, p.b]);
-  return { ...blank(), name: t.name, date: t.date, format: t.format, partners: t.partners, rank: t.rank, score: t.score, courts: t.courts,
+  return { ...blank(), name: t.name, date: t.date, format: t.format, partners: t.partners, rank: t.rank, score: t.score, courtsBy: { ...t.courtsBy },
     sel: [...order, ...inn.map(p => p.id).filter(id => !order.includes(id))], teams: t.teams.length > 1 ? t.teams : blank().teams, teamOf: isTeams(t) ? teamMap(t) : {}, known: inn.map(({ id, name, level }) => ({ id, name, level })) };
 }
-/* One shuffle makes the round for every level: courts are shared out, then each level is matched on its own. */
+/* One shuffle makes the round for every level: each level is matched on its own, on its own courts. */
 function makeRound(t, old) {
   const last = t.rounds.at(-1), bare = l => l.map(({ a, b }) => ({ a, b })), size = sizeOf(t), teamOf = teamMap(t);
   const history = bare(allMatches(t).filter(m => m.status !== 'excluded')), sat = last ? sitting(t, last) : [], groups = levelGroups(t);
-  const courts = shareCourts({ groups, size, teamOf, courts: t.courts, history, sat }), plan = {}, matches = [];
-  groups.forEach((g, i) => {
-    if (!courts[i]) return;
-    const mine = l => l.filter(m => [...m.a, ...m.b].some(u => g.units.includes(u))), H = mine(history), o = { units: g.units, size, teamOf, courts: courts[i], history: H, sat };
-    const was = old ? mine(bare(old.matches)) : [], key = x => JSON.stringify([g.units, g.units.map(u => teamOf[u]), courts[i], x]), had = t.plan?.[g.level];
+  const plan = {}, matches = []; let first = 1;
+  groups.forEach(g => {
+    const courts = courtsFor(t, g.level), from = first; first += courts;
+    if (!g.cap) return;
+    const mine = l => l.filter(m => [...m.a, ...m.b].some(u => g.units.includes(u))), H = mine(history), o = { units: g.units, size, teamOf, courts, history: H, sat };
+    const was = old ? mine(bare(old.matches)) : [], key = x => JSON.stringify([g.units, g.units.map(u => teamOf[u]), courts, x]), had = t.plan?.[g.level];
     /* Rounds already thought out are used only while nothing they relied on has changed. */
     const x = nextRound(o, had?.key === key([...H, ...was]) ? [...had.queue, ...(was.length ? [{ matches: was }] : [])] : [], was.length ? { matches: was } : null);
     plan[g.level] = { key: key([...H, ...bare(x.round.matches)]), queue: x.queue };
-    for (const m of x.round.matches) matches.push({ id: uid(), a: m.a, b: m.b, rows: [], status: 'open', level: g.level });
+    x.round.matches.forEach((m, i) => matches.push({ id: uid(), court: from + i, a: m.a, b: m.b, rows: [], status: 'open', level: g.level }));
   });
   t.rounds.push({ id: uid(), matches }); t.plan = plan; delete t.setup;
 }
@@ -416,7 +434,7 @@ function restore(text) {
   let d; try { d = check(JSON.parse(text)); } catch (e) { sheet.err = e instanceof SyntaxError ? 'That isn’t a backup from this app.' : e.message + '.'; return draw(); }
   let add = 0, upd = 0;
   for (const p of d.roster) { const q = db.roster.find(q => q.id === p.id || like(q.name, p.name)); if (!q) db.roster.push({ id: p.id, name: p.name, level: lv(p.level) }); else if (!lv(q.level)) q.level = lv(p.level); }
-  for (const t of d.events) { const i = db.events.findIndex(x => x.id === t.id); byRound(t); if (i < 0) { db.events.push(t); add++; } else if ((t.updated || 0) > (db.events[i].updated || 0)) { db.events[i] = t; upd++; } }
+  for (const t of d.events) { const i = db.events.findIndex(x => x.id === t.id); upgrade(t); if (i < 0) { db.events.push(t); add++; } else if ((t.updated || 0) > (db.events[i].updated || 0)) { db.events[i] = t; upd++; } }
   save(); shut(); render(); toast(`Restored ${many(add, 'tournament')}${upd ? `, updated ${upd}` : ''}.`);
 }
 function resultText(t) {
@@ -476,9 +494,8 @@ const ACT = {
   random() { const d = D(); for (let i = d.sel.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [d.sel[i], d.sel[j]] = [d.sel[j], d.sel[i]]; } d.teamOf = {}; for (const p of draftEvent(d).players) d.teamOf[p.id] = p.team; save(); render(); },
   step(x) {
     const by = +x.d, lim = (v, a, b) => Math.max(a, Math.min(b, v));
-    if (x.k === 'ev-courts') { const t = ev(); t.courts = lim(t.courts + by, 1, 20); save(t); return render(); }
+    if (x.k.startsWith('court-')) { const o = view === 'new' ? D() : ev(), l = LEVELS[+x.k.slice(6)] || ''; o.courtsBy = { ...o.courtsBy, [l]: lim(courtsFor(o, l) + by, 1, 20) }; save(view === 'new' ? null : o); return render(); }
     const d = D();
-    if (x.k === 'courts') { d.courts = lim(d.courts + by, 1, 20); }
     if (x.k === 'teams') { const n = lim(d.teams.length + by, 2, 8); while (d.teams.length < n) { const c = 'ABCDEFGH'[d.teams.length]; d.teams.push({ id: c, name: 'Team ' + c }); } d.teams.length = n; d.teamOf = {}; }
     save(); render();
   },
